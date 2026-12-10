@@ -7,6 +7,13 @@ A browser-based tree editor for EMF models that works like EMF's reflective edit
 
 Without parameters, the page asks for files to upload, either through file pickers or by drag-and-drop.
 
+## Try it
+
+The editor is published at **https://kolovos.github.io/emf-tree-editor-teavm/**.
+
+- [Model mode with the bundled example](https://kolovos.github.io/emf-tree-editor-teavm/?metamodel=examples/library.ecore&model=examples/library.xmi): `?metamodel=examples/library.ecore&model=examples/library.xmi`
+- [Metamodel mode with a remote metamodel](https://kolovos.github.io/emf-tree-editor-teavm/?metamodel=https://raw.githubusercontent.com/eclipse-emf/org.eclipse.emf/master/examples/org.eclipse.emf.examples.library/model/extlibrary.ecore): EMF's `extlibrary.ecore`, fetched from GitHub
+
 ## Build and run
 
 ```sh
