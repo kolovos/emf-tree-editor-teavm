@@ -5,7 +5,12 @@ A browser-based tree editor for EMF models that works like EMF's reflective edit
 - **Model mode** (`?metamodel=…&model=…`): edits an XMI model conforming to an Ecore (`.ecore`) or Emfatic (`.emf`) metamodel. The metamodel is read-only.
 - **Metamodel mode** (`?metamodel=…` only): edits the metamodel itself as an Ecore tree, using EMF's Ecore item providers. Save downloads it as Ecore XMI and as Emfatic.
 
-Without parameters, the page asks for files to upload, either through file pickers or by drag-and-drop.
+Either parameter can be `new` to start from scratch:
+
+- `?metamodel=new` creates a new metamodel holding one empty EPackage, edited in metamodel mode.
+- `?metamodel=…&model=new` creates a new, empty model conforming to the metamodel. Add root objects with **New Child** on the resource node.
+
+Without parameters, the page asks for files to upload, either through file pickers or by drag-and-drop. It also has **New metamodel** and **New model** buttons.
 
 ## Try it
 
@@ -13,6 +18,8 @@ The editor is published at **https://kolovos.github.io/emf-tree-editor-teavm/**.
 
 - [Model mode with the bundled example](https://kolovos.github.io/emf-tree-editor-teavm/?metamodel=examples/library.ecore&model=examples/library.xmi): `?metamodel=examples/library.ecore&model=examples/library.xmi`
 - [Metamodel mode with a remote metamodel](https://kolovos.github.io/emf-tree-editor-teavm/?metamodel=https://raw.githubusercontent.com/eclipse-emf/org.eclipse.emf/master/examples/org.eclipse.emf.examples.library/model/extlibrary.ecore): EMF's `extlibrary.ecore`, fetched from GitHub
+- [A new model conforming to the bundled library metamodel](https://kolovos.github.io/emf-tree-editor-teavm/?metamodel=examples/library.ecore&model=new): `?metamodel=examples/library.ecore&model=new`
+- [A new metamodel](https://kolovos.github.io/emf-tree-editor-teavm/?metamodel=new): `?metamodel=new`
 
 ## Build and run
 

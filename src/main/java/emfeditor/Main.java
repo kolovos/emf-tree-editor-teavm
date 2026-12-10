@@ -24,6 +24,7 @@ public class Main {
      * Opens a model and its metamodel, or the metamodel alone (modelText null or "") for editing.
      * Returns the session's info, or {error, problems}.
      */
+    // On failure the current session is kept, so that the page can return to it
     @JSExport
     public static String emfOpen(String metamodelName, String metamodelText, String modelName, String modelText) {
         try {
@@ -32,11 +33,30 @@ public class Main {
                             ? null : modelText);
             return session.info();
         } catch (EditorException e) {
-            session = null;
             return new Json().beginObject().prop("error", "The files could not be opened.")
                     .prop("problems", e.getProblems()).endObject().toString();
         } catch (Throwable t) {
-            session = null;
+            return new Json().beginObject().prop("error", "Internal error: " + t)
+                    .prop("problems", java.util.Collections.singletonList(String.valueOf(t.getMessage())))
+                    .endObject().toString();
+        }
+    }
+
+    /**
+     * Opens a new document: a new metamodel when no metamodel is given, otherwise a new, empty model
+     * conforming to the metamodel.
+     */
+    @JSExport
+    public static String emfNew(String metamodelName, String metamodelText) {
+        try {
+            session = metamodelText == null || metamodelText.isEmpty()
+                    ? EditorSession.newMetamodel()
+                    : EditorSession.newModel(metamodelName, metamodelText);
+            return session.info();
+        } catch (EditorException e) {
+            return new Json().beginObject().prop("error", "The metamodel could not be opened.")
+                    .prop("problems", e.getProblems()).endObject().toString();
+        } catch (Throwable t) {
             return new Json().beginObject().prop("error", "Internal error: " + t)
                     .prop("problems", java.util.Collections.singletonList(String.valueOf(t.getMessage())))
                     .endObject().toString();

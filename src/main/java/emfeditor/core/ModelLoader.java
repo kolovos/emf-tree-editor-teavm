@@ -15,6 +15,7 @@ import org.eclipse.core.runtime.NullProgressMonitor;
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EPackage;
+import org.eclipse.emf.ecore.EcoreFactory;
 import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.resource.ResourceSet;
 import org.eclipse.emf.ecore.resource.impl.ResourceSetImpl;
@@ -92,6 +93,37 @@ public final class ModelLoader {
             throw new EditorException(problems);
         }
         return resource;
+    }
+
+    /** Creates a metamodel resource holding one empty EPackage named after the file. */
+    public static Resource newMetamodel(ResourceSet resourceSet, String fileName) {
+        Resource resource = resourceSet.createResource(URI.createURI(fileName));
+        String name = fileName.replaceFirst("\\.[^.]*$", "");
+        EPackage ePackage = EcoreFactory.eINSTANCE.createEPackage();
+        ePackage.setName(name);
+        ePackage.setNsPrefix(name);
+        ePackage.setNsURI("http://www.example.org/" + name);
+        resource.getContents().add(ePackage);
+        return resource;
+    }
+
+    /**
+     * Describes the first named element (class, feature, package, ...) that has no name, or returns null.
+     * Emfatic cannot write such elements.
+     */
+    public static String unnamedElement(Resource resource) {
+        for (java.util.Iterator<EObject> it = resource.getAllContents(); it.hasNext();) {
+            EObject o = it.next();
+            if (o instanceof org.eclipse.emf.ecore.ENamedElement) {
+                String name = ((org.eclipse.emf.ecore.ENamedElement) o).getName();
+                if (name == null || name.isEmpty()) {
+                    String where = o.eContainer() instanceof org.eclipse.emf.ecore.ENamedElement
+                            ? " in " + ((org.eclipse.emf.ecore.ENamedElement) o.eContainer()).getName() : "";
+                    return "An " + o.eClass().getName() + where;
+                }
+            }
+        }
+        return null;
     }
 
     /** Registers the metamodel's packages and subpackages in the resource set by namespace URI. */

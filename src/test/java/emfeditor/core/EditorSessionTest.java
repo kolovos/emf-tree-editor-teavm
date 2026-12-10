@@ -155,6 +155,37 @@ class EditorSessionTest {
     }
 
     @Test
+    void createsNewModel() throws Exception {
+        EditorSession session = EditorSession.newModel("library.ecore", resource("library.ecore"));
+        assertEquals(EditorSession.Mode.MODEL, session.getMode());
+        assertTrue(session.getResource().getContents().isEmpty());
+        String menu = session.menu(Collections.singletonList(session.key(session.getResource())));
+        session.createChild(action(menu, "newChild", "Library"), false);
+        assertEquals("Library", root(session).eClass().getName());
+        String xmi = session.save();
+        assertTrue(xmi.contains("model.xmi"), xmi);
+        assertTrue(xmi.contains("Library"), xmi);
+    }
+
+    @Test
+    void createsNewMetamodel() throws Exception {
+        EditorSession session = EditorSession.newMetamodel();
+        assertEquals(EditorSession.Mode.METAMODEL, session.getMode());
+        EPackage pkg = (EPackage) root(session);
+        assertEquals("metamodel", pkg.getName());
+        String menu = session.menu(Collections.singletonList(session.key(pkg)));
+        session.createChild(action(menu, "newChild", "EClass"), false);
+        String unnamed = session.save();
+        assertTrue(unnamed.contains("An EClass in metamodel has no name"), unnamed);
+        assertTrue(unnamed.contains("\"name\":\"metamodel.ecore\""), unnamed);
+        String key = session.key(pkg.getEClassifiers().get(0));
+        session.setText(key, values(session.properties(key), "name").indexOf("Name"), "Thing");
+        String saved = session.save();
+        assertTrue(saved.contains("metamodel.ecore") && saved.contains("metamodel.emf"), saved);
+        assertTrue(saved.contains("package metamodel;"), saved);
+    }
+
+    @Test
     void deletesAndRemovesReferences() throws Exception {
         EditorSession session = library();
         EObject library = root(session);

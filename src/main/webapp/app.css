@@ -183,9 +183,6 @@ main {
   --wb-drop-source-color: var(--sl-color-neutral-200);
   --wb-dim-color: var(--sl-color-neutral-500);
   --wb-error-color: var(--sl-color-danger-600);
-  --wb-row-outer-height: 26px;
-  --wb-row-inner-height: 24px;
-  --wb-icon-outer-height: 24px;
 }
 
 #tree.wunderbaum {
@@ -450,12 +447,20 @@ body.dragging .drop-zone {
 
 .welcome-footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--sl-spacing-medium);
 }
 
-.examples { color: var(--sl-color-neutral-600); }
+.welcome-actions {
+  display: flex;
+  gap: var(--sl-spacing-x-small);
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.examples { color: var(--sl-color-neutral-600); flex: 1 1 320px; }
 .examples a { color: var(--sl-color-primary-600); }
 
 .hint {

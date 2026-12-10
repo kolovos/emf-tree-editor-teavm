@@ -12,6 +12,8 @@
 
 const api = {
   open: (mmName, mmText, modelName, modelText) => JSON.parse(emfOpen(mmName, mmText, modelName, modelText)),
+  // A new metamodel when mmText is null, otherwise a new model conforming to the metamodel
+  create: (mmName, mmText) => JSON.parse(emfNew(mmName ?? "", mmText ?? "")),
   children: (key) => JSON.parse(emfChildren(key)),
   properties: (key) => JSON.parse(emfProperties(key)),
   menu: (keys) => JSON.parse(emfMenu(JSON.stringify(keys))),
@@ -130,8 +132,24 @@ async function start() {
     showWelcome();
     return;
   }
-  $("loading-text").textContent = "Loading " + [metamodelUrl, modelUrl].filter(Boolean).join(" and ") + "…";
+  // "new" stands for a document that does not exist yet
+  const NEW = "new";
+  if (metamodelUrl === NEW) {
+    if (modelUrl) {
+      showWelcome();
+      showProblems("A new model needs an existing metamodel.",
+        ["Give the metamodel's URL with ?metamodel=<url>&model=new, or leave out the model to create a new metamodel."]);
+      return;
+    }
+    openNew(null, null);
+    return;
+  }
+  $("loading-text").textContent = "Loading " + [metamodelUrl, modelUrl === NEW ? null : modelUrl].filter(Boolean).join(" and ") + "…";
   try {
+    if (modelUrl === NEW) {
+      openNew(fileName(metamodelUrl), await fetchText(metamodelUrl));
+      return;
+    }
     const [mmText, modelText] = await Promise.all([fetchText(metamodelUrl), modelUrl ? fetchText(modelUrl) : null]);
     openFiles(fileName(metamodelUrl), mmText, modelUrl ? fileName(modelUrl) : null, modelText);
   } catch (e) {
@@ -176,6 +194,22 @@ function openFiles(mmName, mmText, modelName, modelText) {
   return true;
 }
 
+/** Opens a new metamodel (mmText null) or a new, empty model conforming to the metamodel. */
+function openNew(mmName, mmText) {
+  const result = api.create(mmName, mmText);
+  if (result.error) {
+    if (!info) showWelcome();
+    showProblems(result.error, result.problems || []);
+    return false;
+  }
+  info = result;
+  showEditor();
+  if (result.mode === "model") {
+    toast(`Right-click ${result.fileName} and choose New Child to add a root object.`, "primary", "info-circle", 8000);
+  }
+  return true;
+}
+
 function showProblems(message, problems) {
   $("problems-message").textContent = message;
   $("problems-list").innerHTML = problems.map((p) => `<li>${escapeHtml(p)}</li>`).join("");
@@ -187,9 +221,44 @@ function showProblems(message, problems) {
 const chosen = { metamodel: null, model: null };
 
 function showWelcome() {
+  $("welcome-cancel").hidden = !info;
   $("loading").hidden = true;
   $("editor").hidden = true;
   $("welcome").hidden = false;
+}
+
+// The document being edited stays open behind the open page until other files are opened, so Cancel can return to it
+let editingView = null;
+
+function showOpenPage() {
+  editingView = info ? { search: location.search, title: document.title } : null;
+  chosen.metamodel = chosen.model = null;
+  $("metamodel-file-name").textContent = $("model-file-name").textContent = "No file chosen";
+  $("metamodel-file").value = $("model-file").value = "";
+  $("welcome-open").disabled = $("welcome-new-model").disabled = true;
+  $("document").hidden = true;
+  $("save-button").disabled = true;
+  $("undo-button").disabled = $("redo-button").disabled = true;
+  history.replaceState(null, "", location.pathname);
+  document.title = "EMF Tree Editor";
+  showWelcome();
+}
+
+function cancelOpen() {
+  if (!info || !editingView) return;
+  history.replaceState(null, "", location.pathname + editingView.search);
+  document.title = editingView.title;
+  editingView = null;
+  $("welcome").hidden = true;
+  $("editor").hidden = false;
+  $("document").hidden = false;
+  $("save-button").disabled = false;
+  updateState(api.state());
+}
+
+/** Asks before replacing a document that has unsaved changes. */
+function confirmDiscard() {
+  return !info || !window.editorDirty || confirm("Discard unsaved changes and open other files?");
 }
 
 function setupWelcome() {
@@ -200,6 +269,14 @@ function setupWelcome() {
   $("metamodel-file").addEventListener("change", pick("metamodel"));
   $("model-file").addEventListener("change", pick("model"));
   $("welcome-open").addEventListener("click", openChosen);
+  $("welcome-new-metamodel").addEventListener("click", () => {
+    if (!confirmDiscard()) return;
+    if (openNew(null, null)) history.replaceState(null, "", location.pathname + "?metamodel=new");
+  });
+  $("welcome-new-model").addEventListener("click", async () => {
+    if (!chosen.metamodel || !confirmDiscard()) return;
+    if (openNew(chosen.metamodel.name, await chosen.metamodel.text())) history.replaceState(null, "", location.pathname);
+  });
 
   // Files can be dropped anywhere on the welcome page
   const zone = $("drop-zone");
@@ -232,10 +309,11 @@ function choose(which, file) {
   chosen[which] = file;
   $(`${which}-file-name`).textContent = file.name;
   $("welcome-open").disabled = !chosen.metamodel;
+  $("welcome-new-model").disabled = !chosen.metamodel;
 }
 
 async function openChosen() {
-  if (!chosen.metamodel) return;
+  if (!chosen.metamodel || !confirmDiscard()) return;
   const [mmText, modelText] = await Promise.all([chosen.metamodel.text(), chosen.model ? chosen.model.text() : null]);
   if (openFiles(chosen.metamodel.name, mmText, chosen.model ? chosen.model.name : null, modelText)) {
     // Files from disk have no URL: drop any URL parameters, so that reloading shows the welcome page
@@ -285,6 +363,7 @@ function createTree() {
     element: "#tree",
     id: "emf-tree",
     source: [{ ...toTreeNode(root), lazy: false, expanded: true, children: rootChildren }],
+    rowHeightPx: 26,
     selectMode: "multi",
     checkbox: false,
     quicksearch: true,
@@ -436,12 +515,13 @@ function detach(keys) {
 }
 
 async function syncChildren(node, view) {
-  if (!node.children) return;
+  // Only called for loaded nodes; an expanded leaf (e.g. an empty package) has no children array yet
   const kids = api.children(node.key);
-  const oldKeys = node.children.map((c) => c.key);
+  const oldKeys = (node.children || []).map((c) => c.key);
   const newKeys = kids.map((k) => k.key);
   const same = oldKeys.length === newKeys.length && oldKeys.every((k, i) => k === newKeys[i]);
   if (!same) {
+    if (!node.children) node.children = [];
     const wasExpanded = node.expanded;
     node.removeChildren();
     if (kids.length) {
@@ -462,6 +542,7 @@ async function syncChildren(node, view) {
     node.update();
     return;
   }
+  if (!node.children) return;
   for (let i = 0; i < kids.length; i++) {
     const child = node.children[i];
     const data = kids[i];
@@ -1035,20 +1116,10 @@ function setupToolbar() {
   $("undo-button").addEventListener("click", undo);
   $("redo-button").addEventListener("click", redo);
   $("save-button").addEventListener("click", save);
-  $("open-button").addEventListener("click", () => {
-    if (window.editorDirty && !confirm("Discard unsaved changes and open other files?")) return;
-    chosen.metamodel = chosen.model = null;
-    $("metamodel-file-name").textContent = $("model-file-name").textContent = "No file chosen";
-    $("metamodel-file").value = $("model-file").value = "";
-    $("welcome-open").disabled = true;
-    $("document").hidden = true;
-    $("save-button").disabled = true;
-    $("undo-button").disabled = $("redo-button").disabled = true;
-    info = null;
-    window.editorDirty = false;
-    history.replaceState(null, "", location.pathname);
-    document.title = "EMF Tree Editor";
-    showWelcome();
+  $("open-button").addEventListener("click", showOpenPage);
+  $("welcome-cancel").addEventListener("click", cancelOpen);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !$("welcome").hidden && info && !document.querySelector("sl-dialog[open]")) cancelOpen();
   });
   $("expand-all").addEventListener("click", () => tree && tree.expandAll(true, { depth: 6 }));
   $("collapse-all").addEventListener("click", () => tree && tree.expandAll(false));

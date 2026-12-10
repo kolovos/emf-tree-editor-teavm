@@ -58,7 +58,7 @@
         <div slot="header" class="welcome-header">
           <h1>Open a model</h1>
           <p>Choose a metamodel (<code>.ecore</code> or Emfatic <code>.emf</code>) and a model (<code>.xmi</code>) to edit.
-             Leave the model out to edit the metamodel itself.</p>
+             Leave the model out to edit the metamodel itself, or start from scratch with a new metamodel or a new model.</p>
         </div>
         <div class="drop-zone" id="drop-zone">
           <sl-icon name="upload"></sl-icon>
@@ -81,12 +81,21 @@
             Examples:
             <a href="?metamodel=examples/library.ecore&amp;model=examples/library.xmi">library model</a> ·
             <a href="?metamodel=examples/tree.emf&amp;model=examples/tree.xmi">tree model (Emfatic)</a> ·
-            <a href="?metamodel=examples/library.ecore">library metamodel</a>
+            <a href="?metamodel=examples/library.ecore">library metamodel</a> ·
+            <a href="?metamodel=examples/library.ecore&amp;model=new">new library model</a>
           </div>
-          <sl-button variant="primary" id="welcome-open" disabled>Open</sl-button>
+          <div class="welcome-actions">
+            <sl-button id="welcome-cancel" variant="text" hidden>Cancel</sl-button>
+            <sl-button id="welcome-new-metamodel"><sl-icon slot="prefix" name="file-earmark-plus"></sl-icon>New metamodel</sl-button>
+            <sl-tooltip content="Creates an empty model conforming to the chosen metamodel">
+              <sl-button id="welcome-new-model" disabled><sl-icon slot="prefix" name="file-earmark-plus"></sl-icon>New model</sl-button>
+            </sl-tooltip>
+            <sl-button variant="primary" id="welcome-open" disabled>Open</sl-button>
+          </div>
         </div>
       </sl-card>
-      <p class="hint">You can also open files from URLs: <code>?metamodel=&lt;url&gt;&amp;model=&lt;url&gt;</code></p>
+      <p class="hint">You can also open files from URLs: <code>?metamodel=&lt;url&gt;&amp;model=&lt;url&gt;</code>.
+        Use <code>new</code> for either to create one: <code>?metamodel=new</code>, <code>?metamodel=&lt;url&gt;&amp;model=new</code></p>
     </section>
 
     <sl-split-panel id="editor" position="58" hidden>

@@ -104,31 +104,67 @@ public class EditorSession {
         if (metamodelText == null) {
             throw new EditorException("No metamodel was given.");
         }
-        ComposedAdapterFactory adapterFactory = new ComposedAdapterFactory();
-        adapterFactory.addAdapterFactory(new ResourceItemProviderAdapterFactory());
-        adapterFactory.addAdapterFactory(new EcoreItemProviderAdapterFactory());
-        adapterFactory.addAdapterFactory(new ReflectiveItemProviderAdapterFactory());
-
-        Map<Resource, Boolean> readOnly = new HashMap<>();
-        AdapterFactoryEditingDomain domain = new AdapterFactoryEditingDomain(adapterFactory,
-                new BasicCommandStack(), readOnly);
-        ResourceSet resourceSet = domain.getResourceSet();
-        ModelLoader.configure(resourceSet);
-        resourceSet.getPackageRegistry().put(EcorePackage.eNS_URI, EcorePackage.eINSTANCE);
-
-        Resource metamodel = ModelLoader.loadMetamodel(resourceSet, metamodelName, metamodelText);
+        Context context = new Context();
+        Resource metamodel = ModelLoader.loadMetamodel(context.resourceSet, metamodelName, metamodelText);
         List<String> warnings = new ArrayList<>(ModelLoader.warnings(metamodel));
         if (modelText == null) {
-            return new EditorSession(Mode.METAMODEL, adapterFactory, domain, metamodel, metamodel,
+            return new EditorSession(Mode.METAMODEL, context.adapterFactory, context.domain, metamodel, metamodel,
                     metamodelName, warnings);
         }
-        // The metamodel can be seen (e.g. as reference choices) but not changed
-        readOnly.put(metamodel, Boolean.TRUE);
-        ModelLoader.registerPackages(resourceSet, metamodel);
-        Resource model = ModelLoader.loadModel(resourceSet, modelName, modelText);
+        Resource model = ModelLoader.loadModel(context.prepareModel(metamodel), modelName, modelText);
         warnings.addAll(ModelLoader.warnings(model));
-        return new EditorSession(Mode.MODEL, adapterFactory, domain, model, metamodel,
+        return new EditorSession(Mode.MODEL, context.adapterFactory, context.domain, model, metamodel,
                 modelName == null || modelName.isEmpty() ? "model.xmi" : modelName, warnings);
+    }
+
+    /** Opens a new metamodel: a single, empty EPackage. */
+    public static EditorSession newMetamodel() {
+        Context context = new Context();
+        Resource metamodel = ModelLoader.newMetamodel(context.resourceSet, NEW_METAMODEL);
+        return new EditorSession(Mode.METAMODEL, context.adapterFactory, context.domain, metamodel, metamodel,
+                NEW_METAMODEL, new ArrayList<>());
+    }
+
+    /** Opens a new, empty model conforming to the given metamodel. Root objects are added with New Child. */
+    public static EditorSession newModel(String metamodelName, String metamodelText) throws EditorException {
+        if (metamodelText == null) {
+            throw new EditorException("No metamodel was given.");
+        }
+        Context context = new Context();
+        Resource metamodel = ModelLoader.loadMetamodel(context.resourceSet, metamodelName, metamodelText);
+        List<String> warnings = new ArrayList<>(ModelLoader.warnings(metamodel));
+        Resource model = context.prepareModel(metamodel).createResource(
+                org.eclipse.emf.common.util.URI.createURI(NEW_MODEL));
+        return new EditorSession(Mode.MODEL, context.adapterFactory, context.domain, model, metamodel,
+                NEW_MODEL, warnings);
+    }
+
+    public static final String NEW_METAMODEL = "metamodel.ecore";
+    public static final String NEW_MODEL = "model.xmi";
+
+    /** The editing infrastructure shared by every way of opening a session. */
+    private static final class Context {
+        final ComposedAdapterFactory adapterFactory = new ComposedAdapterFactory();
+        final Map<Resource, Boolean> readOnly = new HashMap<>();
+        final AdapterFactoryEditingDomain domain;
+        final ResourceSet resourceSet;
+
+        Context() {
+            adapterFactory.addAdapterFactory(new ResourceItemProviderAdapterFactory());
+            adapterFactory.addAdapterFactory(new EcoreItemProviderAdapterFactory());
+            adapterFactory.addAdapterFactory(new ReflectiveItemProviderAdapterFactory());
+            domain = new AdapterFactoryEditingDomain(adapterFactory, new BasicCommandStack(), readOnly);
+            resourceSet = domain.getResourceSet();
+            ModelLoader.configure(resourceSet);
+            resourceSet.getPackageRegistry().put(EcorePackage.eNS_URI, EcorePackage.eINSTANCE);
+        }
+
+        /** Makes the metamodel visible (e.g. as reference choices) but not changeable, and registers its packages. */
+        ResourceSet prepareModel(Resource metamodel) {
+            readOnly.put(metamodel, Boolean.TRUE);
+            ModelLoader.registerPackages(resourceSet, metamodel);
+            return resourceSet;
+        }
     }
 
     public Mode getMode() {
@@ -857,11 +893,18 @@ public class EditorSession {
                 // Save the Ecore under its .ecore name even if it was opened from Emfatic
                 json.beginObject().prop("name", ModelLoader.ecoreName(fileName))
                     .prop("content", ModelLoader.save(resource)).prop("type", "application/xml").endObject();
-                try {
-                    json.beginObject().prop("name", ModelLoader.emfaticName(fileName))
-                        .prop("content", ModelLoader.toEmfatic(resource)).prop("type", "text/plain").endObject();
-                } catch (RuntimeException e) {
-                    problems.add("Could not write the metamodel as Emfatic: " + ModelLoader.message(e));
+                // Write the Emfatic text completely before adding it, so a failure leaves valid JSON
+                String unnamed = ModelLoader.unnamedElement(resource);
+                if (unnamed != null) {
+                    problems.add("Could not write the metamodel as Emfatic: " + unnamed + " has no name.");
+                } else {
+                    try {
+                        String emfatic = ModelLoader.toEmfatic(resource);
+                        json.beginObject().prop("name", ModelLoader.emfaticName(fileName))
+                            .prop("content", emfatic).prop("type", "text/plain").endObject();
+                    } catch (RuntimeException e) {
+                        problems.add("Could not write the metamodel as Emfatic: " + ModelLoader.message(e));
+                    }
                 }
             }
         } catch (Exception e) {
