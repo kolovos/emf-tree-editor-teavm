@@ -1,0 +1,1088 @@
+/*
+ * The EMF tree editor's user interface. All EMF work (loading, item providers, commands, undo,
+ * saving) happens in Java compiled by TeaVM (teavm/classes.js), whose exported emf* functions
+ * return JSON. This script renders the results with Wunderbaum (tree) and Shoelace (everything
+ * else), and turns user actions into calls of those functions.
+ *
+ * Parameters: ?metamodel=<url>&model=<url>. Without them, files are opened from the welcome page.
+ */
+"use strict";
+
+// ------------------------------------------------------------------ Java API
+
+const api = {
+  open: (mmName, mmText, modelName, modelText) => JSON.parse(emfOpen(mmName, mmText, modelName, modelText)),
+  children: (key) => JSON.parse(emfChildren(key)),
+  properties: (key) => JSON.parse(emfProperties(key)),
+  menu: (keys) => JSON.parse(emfMenu(JSON.stringify(keys))),
+  state: () => JSON.parse(emfState()),
+  createChild: (index, sibling) => JSON.parse(emfCreateChild(index, sibling)),
+  delete: (keys) => JSON.parse(emfDelete(JSON.stringify(keys))),
+  cut: (keys) => JSON.parse(emfCut(JSON.stringify(keys))),
+  copy: (keys) => JSON.parse(emfCopy(JSON.stringify(keys))),
+  paste: (key) => JSON.parse(emfPaste(key)),
+  undo: () => JSON.parse(emfUndo()),
+  redo: () => JSON.parse(emfRedo()),
+  canDrop: (target, where, copy, keys) => emfCanDrop(target, where, copy, JSON.stringify(keys)),
+  drop: (target, where, copy, keys) => JSON.parse(emfDrop(target, where, copy, JSON.stringify(keys))),
+  setText: (key, id, text) => JSON.parse(emfSetText(key, id, text)),
+  setBoolean: (key, id, value) => JSON.parse(emfSetBoolean(key, id, value)),
+  setChoice: (key, id, index) => JSON.parse(emfSetChoice(key, id, index)),
+  setList: (key, id, items) => JSON.parse(emfSetList(key, id, JSON.stringify(items))),
+  reset: (key, id) => JSON.parse(emfReset(key, id)),
+  save: () => JSON.parse(emfSave()),
+};
+
+// ------------------------------------------------------------------ helpers
+
+const $ = (id) => document.getElementById(id);
+const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
+const MOD = isMac ? "⌘" : "Ctrl+";
+
+function escapeHtml(text) {
+  return String(text ?? "").replace(/[&<>"']/g, (c) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
+
+/** A hue for a class name, as EMF tints the reflective editor's generic item icon per class. */
+function hueOf(name) {
+  let hash = 0;
+  for (const c of name) hash = (hash * 31 + c.charCodeAt(0)) | 0;
+  return Math.abs(hash) % 360;
+}
+
+/** Splits an icon path into the image and the class whose hue tints it (only EMF's generic Item.gif). */
+function tint(icon) {
+  const [path, fragment] = icon.split("#");
+  return [path, path.endsWith("/Item.gif") ? fragment : null];
+}
+
+/** An <img> (HTML) for an icon path from the API; "Item.gif#Book" is tinted for class Book. */
+function iconHtml(icon, cls = "choice-icon") {
+  if (!icon) return "";
+  const [path, fragment] = tint(icon);
+  const style = fragment ? ` style="filter: hue-rotate(${hueOf(fragment)}deg) saturate(1.6)"` : "";
+  return `<img class="${cls}" src="${escapeHtml(path)}" alt=""${style}>`;
+}
+
+/** Wunderbaum's icon option for an icon path: HTML so that a class tint can be applied. */
+function treeIcon(icon) {
+  if (!icon) return false;
+  const [path, fragment] = tint(icon);
+  const filter = fragment ? `filter: hue-rotate(${hueOf(fragment)}deg) saturate(1.6);` : "";
+  return `<i class="wb-icon" style="background-image: url('${escapeHtml(path)}');${filter}"></i>`;
+}
+
+function toast(message, variant = "primary", icon = "info-circle", duration = 4000) {
+  const alert = Object.assign(document.createElement("sl-alert"), {
+    variant, closable: true, duration,
+    innerHTML: `<sl-icon slot="icon" name="${icon}"></sl-icon>${escapeHtml(message)}`,
+  });
+  document.body.append(alert);
+  customElements.whenDefined("sl-alert").then(() => alert.toast());
+}
+
+function error(message) {
+  toast(message, "danger", "exclamation-octagon", 6000);
+}
+
+function setStatus(text) {
+  $("status").textContent = text;
+}
+
+// ------------------------------------------------------------------ editor state
+
+let tree = null;          // Wunderbaum
+let info = null;          // from emfOpen: {mode, fileName, metamodelName, root, state, warnings}
+let propertiesKey = null; // key of the object shown in the properties view
+let anchorKey = null;     // start of shift-click range selection
+let dragKeys = [];        // keys being dragged
+
+/** The keys of the selected nodes: the selected ones, or else the active one. */
+function selectedKeys() {
+  if (!tree) return [];
+  const selected = tree.getSelectedNodes().map((n) => n.key);
+  if (selected.length) return selected;
+  return tree.getActiveNode() ? [tree.getActiveNode().key] : [];
+}
+
+function nodeData(node) {
+  return { key: node.key, title: node.title, icon: treeIcon(node.icon), lazy: !!node.lazy, iconPath: node.icon };
+}
+
+// ------------------------------------------------------------------ opening
+
+async function start() {
+  if (window.teavmLoadError || typeof emfOpen !== "function") {
+    $("loading-text").textContent =
+      "Could not load teavm/classes.js. Build it with mvn package and serve target/webapp over HTTP.";
+    $("loading").querySelector("sl-spinner").hidden = true;
+    return;
+  }
+  setupToolbar();
+  setupWelcome();
+  setupTheme();
+  const params = new URLSearchParams(location.search);
+  const metamodelUrl = params.get("metamodel");
+  const modelUrl = params.get("model");
+  if (!metamodelUrl) {
+    if (modelUrl) error("A model was given without its metamodel: add ?metamodel=<url>.");
+    showWelcome();
+    return;
+  }
+  $("loading-text").textContent = "Loading " + [metamodelUrl, modelUrl].filter(Boolean).join(" and ") + "…";
+  try {
+    const [mmText, modelText] = await Promise.all([fetchText(metamodelUrl), modelUrl ? fetchText(modelUrl) : null]);
+    openFiles(fileName(metamodelUrl), mmText, modelUrl ? fileName(modelUrl) : null, modelText);
+  } catch (e) {
+    showWelcome();
+    showProblems("The files could not be loaded.", [String(e.message || e)]);
+  }
+}
+
+async function fetchText(url) {
+  let response;
+  try {
+    response = await fetch(url);
+  } catch (e) {
+    throw new Error(`Could not fetch ${url}: ${e.message}. If it is on another site, that site must allow cross-origin requests (CORS).`);
+  }
+  if (!response.ok) throw new Error(`Could not fetch ${url}: ${response.status} ${response.statusText}`);
+  return response.text();
+}
+
+function fileName(url) {
+  try {
+    const path = new URL(url, location.href).pathname;
+    return decodeURIComponent(path.substring(path.lastIndexOf("/") + 1)) || "model.xmi";
+  } catch (e) {
+    return url;
+  }
+}
+
+/** Opens files given as text. Returns whether they could be opened. */
+function openFiles(mmName, mmText, modelName, modelText) {
+  const result = api.open(mmName, mmText, modelName ?? "", modelText ?? "");
+  if (result.error) {
+    if (!info) showWelcome();
+    showProblems(result.error, result.problems || []);
+    return false;
+  }
+  info = result;
+  showEditor();
+  if (info.warnings && info.warnings.length) {
+    toast(`Opened with ${info.warnings.length} warning(s): ${info.warnings[0]}`, "warning", "exclamation-triangle", 8000);
+  }
+  return true;
+}
+
+function showProblems(message, problems) {
+  $("problems-message").textContent = message;
+  $("problems-list").innerHTML = problems.map((p) => `<li>${escapeHtml(p)}</li>`).join("");
+  $("problems-dialog").show();
+}
+
+// ------------------------------------------------------------------ welcome page
+
+const chosen = { metamodel: null, model: null };
+
+function showWelcome() {
+  $("loading").hidden = true;
+  $("editor").hidden = true;
+  $("welcome").hidden = false;
+}
+
+function setupWelcome() {
+  const pick = (which) => (e) => {
+    const file = e.target.files[0];
+    if (file) choose(which, file);
+  };
+  $("metamodel-file").addEventListener("change", pick("metamodel"));
+  $("model-file").addEventListener("change", pick("model"));
+  $("welcome-open").addEventListener("click", openChosen);
+
+  // Files can be dropped anywhere on the welcome page
+  const zone = $("drop-zone");
+  const welcome = $("welcome");
+  welcome.addEventListener("dragover", (e) => {
+    if ([...e.dataTransfer.types].includes("Files")) {
+      e.preventDefault();
+      zone.classList.add("over");
+    }
+  });
+  welcome.addEventListener("dragleave", (e) => {
+    if (!welcome.contains(e.relatedTarget)) zone.classList.remove("over");
+  });
+  welcome.addEventListener("drop", (e) => {
+    e.preventDefault();
+    zone.classList.remove("over");
+    const files = [...e.dataTransfer.files];
+    for (const file of files) {
+      const metamodel = /\.(ecore|emf)$/i.test(file.name);
+      if (metamodel || (files.length === 1 && !chosen.metamodel)) {
+        choose("metamodel", file);
+      } else {
+        choose("model", file);
+      }
+    }
+  });
+}
+
+function choose(which, file) {
+  chosen[which] = file;
+  $(`${which}-file-name`).textContent = file.name;
+  $("welcome-open").disabled = !chosen.metamodel;
+}
+
+async function openChosen() {
+  if (!chosen.metamodel) return;
+  const [mmText, modelText] = await Promise.all([chosen.metamodel.text(), chosen.model ? chosen.model.text() : null]);
+  if (openFiles(chosen.metamodel.name, mmText, chosen.model ? chosen.model.name : null, modelText)) {
+    // Files from disk have no URL: drop any URL parameters, so that reloading shows the welcome page
+    history.replaceState(null, "", location.pathname);
+  }
+}
+
+// ------------------------------------------------------------------ editor
+
+function showEditor() {
+  $("loading").hidden = true;
+  $("welcome").hidden = true;
+  $("editor").hidden = false;
+  $("document").hidden = false;
+  $("save-button").disabled = false;
+  $("file-name").textContent = info.fileName;
+  const mode = $("mode");
+  if (info.mode === "model") {
+    mode.textContent = "Model · " + info.metamodelName;
+    mode.variant = "primary";
+    document.title = info.fileName + " – EMF Tree Editor";
+  } else {
+    mode.textContent = "Metamodel";
+    mode.variant = "success";
+    document.title = info.fileName + " (metamodel) – EMF Tree Editor";
+  }
+  propertiesKey = null;
+  anchorKey = null;
+  createTree();
+  updateState(info.state);
+  setStatus(info.mode === "model"
+    ? "Editing a model. The metamodel cannot be changed."
+    : "Editing the metamodel. Save downloads it as Ecore and as Emfatic.");
+}
+
+function createTree() {
+  if (tree) {
+    tree.destroy?.();
+    const fresh = document.createElement("div");
+    fresh.id = "tree";
+    fresh.className = "wb-skeleton wb-initializing wb-no-select";
+    $("tree").replaceWith(fresh);
+  }
+  const root = info.root;
+  const rootChildren = api.children(root.key).map(toTreeNode);
+  tree = new mar10.Wunderbaum({
+    element: "#tree",
+    id: "emf-tree",
+    source: [{ ...toTreeNode(root), lazy: false, expanded: true, children: rootChildren }],
+    selectMode: "multi",
+    checkbox: false,
+    quicksearch: true,
+    iconMap: "bootstrap",
+    autoActivate: true,
+    scrollIntoViewOnExpandClick: false,
+    lazyLoad: (e) => {
+      const kids = api.children(e.node.key);
+      detach(kids.map((k) => k.key));
+      return kids.map(toTreeNode);
+    },
+    activate: (e) => {
+      if (!e.event || !(e.event.ctrlKey || e.event.metaKey || e.event.shiftKey)) {
+        clearSelection();
+        e.node.setSelected(true);
+        anchorKey = e.node.key;
+      }
+      showProperties(e.node.key);
+    },
+    click: (e) => {
+      const ev = e.event;
+      if (e.targetType === "expander") return;
+      if (ev.ctrlKey || ev.metaKey) {
+        e.node.setSelected(!e.node.isSelected());
+        e.node.setActive(true, { noEvents: true });
+        showProperties(e.node.key);
+        updateSelectionInfo();
+        return false;
+      }
+      if (ev.shiftKey && anchorKey) {
+        selectRange(anchorKey, e.node.key);
+        e.node.setActive(true, { noEvents: true });
+        showProperties(e.node.key);
+        updateSelectionInfo();
+        return false;
+      }
+    },
+    select: () => updateSelectionInfo(),
+    keydown: (e) => onTreeKey(e),
+    dnd: {
+      effectAllowed: "copyMove",
+      dropEffectDefault: "move",
+      guessDropEffect: true,
+      preventVoidMoves: true,
+      preventRecursion: true,
+      preventLazyParents: false,
+      preventForeignNodes: true,
+      serializeClipboardData: false,
+      autoExpandMS: 800,
+      dragStart: (e) => {
+        if (e.node.key === info.root.key) return false;
+        const keys = selectedKeys();
+        dragKeys = keys.includes(e.node.key) ? keys : [e.node.key];
+        e.event.dataTransfer.effectAllowed = "copyMove";
+        return true;
+      },
+      dragEnter: (e) => {
+        const copy = isCopyDrag(e.event);
+        const regions = ["before", "over", "after"].filter((r) =>
+          !(dragKeys.includes(e.node.key)) && api.canDrop(e.node.key, r === "over" ? "on" : r, copy, dragKeys));
+        return regions.length ? regions : false;
+      },
+      dragOver: (e) => {
+        e.event.dataTransfer.dropEffect = isCopyDrag(e.event) ? "copy" : "move";
+      },
+      drop: (e) => {
+        // A drop can arrive without a region if the pointer never settled on the target
+        if (!e.region || !dragKeys.length) return;
+        const copy = e.suggestedDropEffect === "copy" || isCopyDrag(e.event);
+        const where = e.region === "over" ? "on" : e.region;
+        const result = api.drop(e.node.key, where, copy, dragKeys);
+        dragKeys = [];
+        afterCommand(result, copy ? "Copied" : "Moved");
+      },
+      dragEnd: () => { dragKeys = []; },
+    },
+  });
+  // Show the first object, as EMF's editor does
+  setTimeout(() => {
+    const first = tree.root.children?.[0]?.children?.[0] || tree.root.children?.[0];
+    if (first) {
+      first.setExpanded(true).catch(() => {});
+      first.setActive(true);
+    }
+  }, 0);
+
+  const element = $("tree");
+  element.addEventListener("contextmenu", onContextMenu);
+}
+
+function isCopyDrag(event) {
+  return isMac ? event.altKey : event.ctrlKey;
+}
+
+function toTreeNode(data) {
+  const node = { key: data.key, title: data.title, icon: treeIcon(data.icon), iconPath: data.icon };
+  if (data.lazy) node.lazy = true;
+  return node;
+}
+
+function clearSelection() {
+  for (const n of tree.getSelectedNodes()) n.setSelected(false);
+}
+
+function selectRange(fromKey, toKey) {
+  const visible = [];
+  tree.visit((n) => {
+    visible.push(n);
+    if (!n.expanded) return "skip";
+  });
+  const a = visible.findIndex((n) => n.key === fromKey);
+  const b = visible.findIndex((n) => n.key === toKey);
+  if (a < 0 || b < 0) return;
+  clearSelection();
+  for (let i = Math.min(a, b); i <= Math.max(a, b); i++) visible[i].setSelected(true);
+}
+
+function updateSelectionInfo() {
+  const n = selectedKeys().length;
+  $("selection-info").textContent = n > 1 ? `${n} objects selected` : "";
+}
+
+// ------------------------------------------------------------------ refreshing after changes
+
+/** Brings the tree in line with the model after a command, keeping expanded nodes expanded. */
+async function refreshTree() {
+  // Expansion and selection are recorded for the whole tree first, as a command can move
+  // objects between parents (drag and drop, cut and paste) and they should stay expanded.
+  const view = {
+    expanded: new Set(),
+    selected: new Set(tree.getSelectedNodes().map((n) => n.key)),
+    active: tree.getActiveNode()?.key,
+  };
+  tree.visit((n) => { if (n.expanded) view.expanded.add(n.key); });
+  // The resource node at the top is never replaced
+  await syncChildren(tree.root.children[0], view);
+}
+
+/**
+ * Removes the nodes with the keys from wherever they are in the tree. Wunderbaum keys are
+ * unique, so an object that a command moved must leave its old parent before it is added
+ * under its new one, which the refresh may visit first.
+ */
+function detach(keys) {
+  for (const key of keys) {
+    const existing = tree.findKey(key);
+    if (existing) existing.remove();
+  }
+}
+
+async function syncChildren(node, view) {
+  if (!node.children) return;
+  const kids = api.children(node.key);
+  const oldKeys = node.children.map((c) => c.key);
+  const newKeys = kids.map((k) => k.key);
+  const same = oldKeys.length === newKeys.length && oldKeys.every((k, i) => k === newKeys[i]);
+  if (!same) {
+    const wasExpanded = node.expanded;
+    node.removeChildren();
+    if (kids.length) {
+      detach(newKeys);
+      node.addChildren(kids.map(toTreeNode));
+      // removeChildren() collapses the node
+      if (wasExpanded) await node.setExpanded(true);
+      await restoreExpansion(node, view.expanded);
+      node.visit((n) => {
+        if (view.selected.has(n.key)) n.setSelected(true);
+        if (n.key === view.active) n.setActive(true, { noEvents: true });
+      });
+    } else {
+      node.expanded = false;
+      node.lazy = false;
+      node.children = null;
+    }
+    node.update();
+    return;
+  }
+  for (let i = 0; i < kids.length; i++) {
+    const child = node.children[i];
+    const data = kids[i];
+    if (child.title !== data.title || child.data.iconPath !== data.icon) {
+      child.title = data.title;
+      child.icon = treeIcon(data.icon);
+      child.data.iconPath = data.icon;
+      child.update();
+    }
+    if (child.expanded) {
+      await syncChildren(child, view);
+    } else if (child.children || !!child.lazy !== !!data.lazy) {
+      // Collapsed: reload its children when it is next expanded
+      if (data.lazy) {
+        child.resetLazy();
+      } else {
+        child.children = null;
+        child.lazy = false;
+        child.update();
+      }
+    }
+  }
+}
+
+async function restoreExpansion(node, expanded) {
+  for (const child of node.children || []) {
+    if (expanded.has(child.key) && child.lazy !== false) {
+      await child.setExpanded(true);
+      await restoreExpansion(child, expanded);
+    }
+  }
+}
+
+/** Expands the ancestors on a path of keys, and returns the node at its end. */
+async function reveal(path) {
+  let node = null;
+  for (let i = 0; i < path.length; i++) {
+    node = tree.findKey(path[i]);
+    if (!node) return null;
+    if (i < path.length - 1 && !node.expanded) await node.setExpanded(true);
+  }
+  return node;
+}
+
+/** Handles the result of a command: refresh, then select the affected objects, as EMF does. */
+async function afterCommand(result, done) {
+  if (!result.ok) {
+    error(result.error || "The action failed.");
+    return;
+  }
+  try {
+    await refreshTree();
+  } catch (e) {
+    // Never leave the tree out of step with the model: rebuild it from the resource down
+    console.error("Tree refresh failed; rebuilding the tree", e);
+    const rootNode = tree.root.children[0];
+    rootNode.removeChildren();
+    rootNode.addChildren(api.children(rootNode.key).map(toTreeNode));
+    await rootNode.setExpanded(true);
+  }
+  if (result.select && result.select.length) {
+    const nodes = [];
+    for (const path of result.select) {
+      const node = await reveal(path);
+      if (node) nodes.push(node);
+    }
+    if (nodes.length) {
+      clearSelection();
+      for (const n of nodes) n.setSelected(true);
+      const last = nodes[nodes.length - 1];
+      await last.setActive(true, { noEvents: true });
+      last.scrollIntoView();
+      anchorKey = last.key;
+    }
+  }
+  const active = tree.getActiveNode();
+  showProperties(active ? active.key : propertiesKey);
+  updateState(result.state);
+  updateSelectionInfo();
+  if (done) setStatus(done);
+}
+
+function updateState(state) {
+  if (!state) state = api.state();
+  $("undo-button").disabled = !state.canUndo;
+  $("redo-button").disabled = !state.canRedo;
+  $("undo-tip").content = state.canUndo ? `Undo ${state.undoLabel} (${MOD}Z)` : "Undo";
+  $("redo-tip").content = state.canRedo ? `Redo ${state.redoLabel} (${isMac ? "⇧⌘Z" : "Ctrl+Y"})` : "Redo";
+  $("dirty").hidden = !state.dirty;
+  window.editorDirty = state.dirty;
+}
+
+// ------------------------------------------------------------------ commands
+
+function undo() {
+  afterCommand(api.undo(), "Undone");
+}
+
+function redo() {
+  afterCommand(api.redo(), "Redone");
+}
+
+function cut(keys = selectedKeys()) {
+  afterCommand(api.cut(keys), "Cut to the clipboard");
+}
+
+function copy(keys = selectedKeys()) {
+  const result = api.copy(keys);
+  if (!result.ok) error(result.error);
+  else {
+    updateState(result.state);
+    setStatus(`Copied ${keys.length} object(s)`);
+  }
+}
+
+function paste(keys = selectedKeys()) {
+  if (keys.length !== 1) {
+    error("Select one object to paste into.");
+    return;
+  }
+  afterCommand(api.paste(keys[0]), "Pasted");
+}
+
+function remove(keys = selectedKeys()) {
+  if (!keys.length || keys.includes(info.root.key)) return;
+  afterCommand(api.delete(keys), "Deleted");
+}
+
+function save() {
+  if (!info) return;
+  const result = api.save();
+  if (result.ok === false) {
+    error(result.error);
+    return;
+  }
+  for (const problem of result.problems || []) error(problem);
+  updateState(result.state);
+  if (result.files.length === 1) {
+    download(result.files[0]);
+    setStatus("Saved " + result.files[0].name);
+    return;
+  }
+  // A metamodel: offer Ecore and Emfatic
+  $("save-files").innerHTML = "";
+  for (const file of result.files) {
+    const row = document.createElement("div");
+    row.className = "save-file";
+    row.innerHTML = `<span>${escapeHtml(file.name)}</span>
+      <sl-button size="small"><sl-icon slot="prefix" name="download"></sl-icon>Download</sl-button>`;
+    row.querySelector("sl-button").addEventListener("click", () => download(file));
+    $("save-files").append(row);
+  }
+  $("save-both").onclick = () => {
+    result.files.forEach((f, i) => setTimeout(() => download(f), i * 300));
+    $("save-dialog").hide();
+  };
+  $("save-dialog").show();
+  setStatus("Saved " + result.files.map((f) => f.name).join(" and "));
+}
+
+function download(file) {
+  const blob = new Blob([file.content], { type: file.type || "application/octet-stream" });
+  const url = URL.createObjectURL(blob);
+  const a = Object.assign(document.createElement("a"), { href: url, download: file.name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// ------------------------------------------------------------------ keyboard
+
+function shortcut(e) {
+  const mod = isMac ? e.metaKey : e.ctrlKey;
+  const key = e.key.toLowerCase();
+  if (mod && key === "s") return save;
+  if (mod && key === "z" && !e.shiftKey) return undo;
+  if (mod && ((key === "z" && e.shiftKey) || key === "y")) return redo;
+  if (mod && key === "x") return () => cut();
+  if (mod && key === "c") return () => copy();
+  if (mod && key === "v") return () => paste();
+  if (key === "delete" || (isMac && key === "backspace")) return () => remove();
+  if (key === "contextmenu" || (e.shiftKey && key === "f10")) return () => {
+    const active = tree.getActiveNode();
+    const row = active && document.querySelector(`#tree .wb-row.wb-active`);
+    const rect = row ? row.getBoundingClientRect() : { left: 100, bottom: 100 };
+    openContextMenu(rect.left + 40, rect.bottom);
+  };
+  return null;
+}
+
+function onTreeKey(e) {
+  const action = shortcut(e.event);
+  if (action) {
+    e.event.preventDefault();
+    action();
+    return false;
+  }
+}
+
+document.addEventListener("keydown", (e) => {
+  if (!info || !tree) return;
+  // Leave editing keys to text fields and dialogs
+  const target = e.composedPath()[0];
+  if (target && (target.closest?.("sl-dialog") || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))) {
+    if ((isMac ? e.metaKey : e.ctrlKey) && e.key.toLowerCase() === "s") {
+      e.preventDefault();
+      save();
+    }
+    return;
+  }
+  if ($("tree").contains(document.activeElement)) return; // handled by onTreeKey
+  const action = shortcut(e);
+  if (action && !(e.key === "Backspace" || e.key === "Delete")) {
+    e.preventDefault();
+    action();
+  }
+});
+
+// ------------------------------------------------------------------ context menu
+
+function onContextMenu(e) {
+  const node = mar10.Wunderbaum.getNode(e);
+  if (!node) return;
+  e.preventDefault();
+  if (!node.isSelected()) {
+    clearSelection();
+    node.setSelected(true);
+    node.setActive(true, { noEvents: true });
+    showProperties(node.key);
+    anchorKey = node.key;
+  }
+  openContextMenu(e.clientX, e.clientY);
+}
+
+function menuItem(value, label, { icon = "", disabled = false, shortcutText = "", iconName = "" } = {}) {
+  const prefix = icon ? `<span slot="prefix">${iconHtml(icon)}</span>`
+    : iconName ? `<sl-icon slot="prefix" name="${iconName}"></sl-icon>` : "";
+  const suffix = shortcutText ? `<span slot="suffix" class="shortcut">${escapeHtml(shortcutText)}</span>` : "";
+  return `<sl-menu-item value="${escapeHtml(value)}"${disabled ? " disabled" : ""}>${prefix}${escapeHtml(label)}${suffix}</sl-menu-item>`;
+}
+
+function submenu(label, iconName, items, prefix) {
+  if (!items.length) {
+    return `<sl-menu-item disabled><sl-icon slot="prefix" name="${iconName}"></sl-icon>${escapeHtml(label)}</sl-menu-item>`;
+  }
+  return `<sl-menu-item><sl-icon slot="prefix" name="${iconName}"></sl-icon>${escapeHtml(label)}
+    <sl-menu slot="submenu">${items.map((a) => menuItem(prefix + a.index, a.label, { icon: a.icon })).join("")}</sl-menu>
+  </sl-menu-item>`;
+}
+
+function openContextMenu(x, y) {
+  const keys = selectedKeys();
+  const menu = api.menu(keys);
+  const state = menu.state;
+  const container = $("context-menu");
+  container.innerHTML = `<sl-menu>
+    ${submenu("New Child", "plus-square", menu.newChild, "child:")}
+    ${submenu("New Sibling", "plus-square-dotted", menu.newSibling, "sibling:")}
+    <sl-divider></sl-divider>
+    ${menuItem("undo", state.canUndo ? `Undo ${state.undoLabel}` : "Undo", { disabled: !state.canUndo, iconName: "arrow-counterclockwise", shortcutText: MOD + "Z" })}
+    ${menuItem("redo", state.canRedo ? `Redo ${state.redoLabel}` : "Redo", { disabled: !state.canRedo, iconName: "arrow-clockwise", shortcutText: isMac ? "⇧⌘Z" : "Ctrl+Y" })}
+    <sl-divider></sl-divider>
+    ${menuItem("cut", "Cut", { disabled: !menu.canCut, iconName: "scissors", shortcutText: MOD + "X" })}
+    ${menuItem("copy", "Copy", { disabled: !menu.canCopy, iconName: "copy", shortcutText: MOD + "C" })}
+    ${menuItem("paste", "Paste", { disabled: !menu.canPaste, iconName: "clipboard", shortcutText: MOD + "V" })}
+    <sl-divider></sl-divider>
+    ${menuItem("delete", "Delete", { disabled: !menu.canDelete, iconName: "trash3", shortcutText: isMac ? "⌫" : "Del" })}
+  </sl-menu>`;
+  container.hidden = false;
+  // Keep the menu on screen
+  const rect = container.getBoundingClientRect();
+  container.style.left = Math.max(4, Math.min(x, window.innerWidth - rect.width - 8)) + "px";
+  container.style.top = Math.max(4, Math.min(y, window.innerHeight - rect.height - 8)) + "px";
+  const slMenu = container.querySelector("sl-menu");
+  slMenu.addEventListener("sl-select", (e) => {
+    const value = e.detail.item.value;
+    if (!value) return;
+    closeContextMenu();
+    runMenuAction(value, keys);
+  });
+  customElements.whenDefined("sl-menu").then(() => slMenu.focus?.());
+}
+
+function closeContextMenu() {
+  const container = $("context-menu");
+  container.hidden = true;
+  container.innerHTML = "";
+}
+
+function runMenuAction(value, keys) {
+  if (value.startsWith("child:")) {
+    afterCommand(api.createChild(Number(value.substring(6)), false), "Created a child");
+  } else if (value.startsWith("sibling:")) {
+    afterCommand(api.createChild(Number(value.substring(8)), true), "Created a sibling");
+  } else {
+    ({ undo, redo, cut: () => cut(keys), copy: () => copy(keys), paste: () => paste(keys), delete: () => remove(keys) })[value]?.();
+  }
+}
+
+document.addEventListener("mousedown", (e) => {
+  const container = $("context-menu");
+  if (!container.hidden && !e.composedPath().includes(container)) closeContextMenu();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !$("context-menu").hidden) closeContextMenu();
+}, true);
+window.addEventListener("blur", closeContextMenu);
+window.addEventListener("resize", closeContextMenu);
+
+// ------------------------------------------------------------------ properties view
+
+function showProperties(key) {
+  propertiesKey = key;
+  const container = $("properties");
+  if (!key) {
+    container.innerHTML = `<div class="properties-empty">Select an object to see its properties.</div>`;
+    return;
+  }
+  const props = api.properties(key);
+  const filter = $("property-filter").value.trim().toLowerCase();
+  const rows = props.rows.filter((r) => !filter || r.name.toLowerCase().includes(filter));
+  const header = `<div class="properties-title">${iconHtml(props.icon)}<span>${escapeHtml(props.title)}</span></div>`;
+  if (!props.rows.length) {
+    container.innerHTML = header + `<div class="properties-empty">This object has no properties.</div>`;
+    return;
+  }
+  // Group by category, as EMF's property sheet does when categories are given
+  const groups = new Map();
+  for (const row of rows) {
+    const category = row.category || "";
+    if (!groups.has(category)) groups.set(category, []);
+    groups.get(category).push(row);
+  }
+  const table = document.createElement("table");
+  table.className = "property-table";
+  table.innerHTML = `<colgroup><col class="name-col"><col></colgroup>`;
+  const tbody = document.createElement("tbody");
+  table.append(tbody);
+  const categories = [...groups.keys()].sort((a, b) => (a === "" ? -1 : b === "" ? 1 : a.localeCompare(b)));
+  for (const category of categories) {
+    if (category && groups.size > 1) {
+      const tr = document.createElement("tr");
+      tr.innerHTML = `<th class="category" colspan="2">${escapeHtml(category)}</th>`;
+      tbody.append(tr);
+    }
+    for (const row of groups.get(category)) tbody.append(propertyRow(key, row));
+  }
+  container.innerHTML = header;
+  container.append(table);
+  if (!rows.length) {
+    container.insertAdjacentHTML("beforeend", `<div class="properties-empty">No properties match “${escapeHtml(filter)}”.</div>`);
+  }
+}
+
+function propertyRow(key, row) {
+  const tr = document.createElement("tr");
+  const name = document.createElement("td");
+  name.className = "property-name";
+  name.textContent = row.name;
+  name.title = row.description ? `${row.name}: ${row.description}` : row.name;
+  const cell = document.createElement("td");
+  const editor = document.createElement("div");
+  editor.className = "property-editor";
+  editor.append(propertyEditor(key, row));
+  if (row.editable) {
+    const reset = Object.assign(document.createElement("sl-icon-button"), {
+      name: "arrow-return-left", label: "Restore default value", className: "reset",
+    });
+    reset.title = "Restore Default Value";
+    reset.addEventListener("click", () => afterCommand(api.reset(key, row.id), "Restored the default value"));
+    editor.append(reset);
+  }
+  cell.append(editor);
+  tr.append(name, cell);
+  return tr;
+}
+
+function propertyEditor(key, row) {
+  switch (row.kind) {
+    case "text": {
+      const input = document.createElement(row.multiLine ? "sl-textarea" : "sl-input");
+      input.size = "small";
+      input.value = row.value;
+      if (row.multiLine) input.rows = 3;
+      input.setAttribute("autocomplete", "off");
+      const commit = () => {
+        if (input.value === row.value) return;
+        const result = api.setText(key, row.id, input.value);
+        if (result.ok) {
+          input.classList.remove("invalid");
+          afterCommand(result, `Set ${row.name}`);
+        } else {
+          input.classList.add("invalid");
+          error(result.error);
+        }
+      };
+      input.addEventListener("sl-change", commit);
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+          input.value = row.value;
+          input.classList.remove("invalid");
+        }
+      });
+      return input;
+    }
+    case "boolean": {
+      const box = document.createElement("sl-checkbox");
+      box.size = "small";
+      box.checked = row.value;
+      box.textContent = row.value ? "true" : "false";
+      box.addEventListener("sl-change", () => afterCommand(api.setBoolean(key, row.id, box.checked), `Set ${row.name}`));
+      return box;
+    }
+    case "choice": {
+      const select = document.createElement("sl-select");
+      select.size = "small";
+      select.hoist = true;
+      select.placeholder = "(none)";
+      const options = row.choices.map((c, i) => ({ ...c, i }));
+      const hasNull = row.choices.some((c, i) => c.label === "" && !c.icon);
+      select.innerHTML = options
+        .filter((c) => !(c.label === "" && !c.icon))
+        .map((c) => `<sl-option value="c${c.i}">${c.icon ? `<span slot="prefix">${iconHtml(c.icon)}</span>` : ""}${escapeHtml(c.label)}</sl-option>`)
+        .join("");
+      if (hasNull) select.clearable = true;
+      select.value = row.selected >= 0 ? `c${row.selected}` : "";
+      select.addEventListener("sl-change", () => {
+        const value = select.value;
+        const index = value ? Number(value.substring(1)) : -1;
+        if (index === row.selected) return;
+        afterCommand(api.setChoice(key, row.id, index), `Set ${row.name}`);
+      });
+      return select;
+    }
+    case "list": {
+      const box = document.createElement("div");
+      box.className = "property-list";
+      const text = document.createElement("span");
+      text.className = "property-list-text" + (row.items.length ? "" : " empty");
+      text.textContent = row.items.length ? row.items.map((i) => i.label).join(", ") : "(empty)";
+      text.title = text.textContent;
+      const edit = Object.assign(document.createElement("sl-icon-button"), { name: "three-dots", label: "Edit" });
+      edit.title = "Edit " + row.name;
+      edit.addEventListener("click", () => openListEditor(key, row));
+      text.addEventListener("dblclick", () => openListEditor(key, row));
+      box.append(text, edit);
+      return box;
+    }
+    default: {
+      const span = document.createElement("div");
+      span.className = "property-readonly";
+      span.textContent = row.display;
+      span.title = row.display;
+      return span;
+    }
+  }
+}
+
+// ------------------------------------------------------------------ list editor (EMF's FeatureEditorDialog)
+
+let listEdit = null; // {key, row, items: [{label, value}]}
+
+function openListEditor(key, row) {
+  const withChoices = !!row.choices;
+  const items = withChoices
+    ? row.selected.map((i) => ({ label: row.choices[i]?.label ?? "", value: String(i) }))
+    : row.values.map((v, i) => ({ label: row.items[i].label, value: v }));
+  listEdit = { key, row, items, withChoices };
+  const dialog = $("list-dialog");
+  dialog.label = row.name;
+  $("list-choices").hidden = !withChoices;
+  $("list-filter").hidden = !withChoices;
+  $("list-value-entry").hidden = withChoices;
+  document.querySelector("#list-source .list-column-title").textContent = withChoices ? "Choices" : "Value";
+  $("list-filter").value = "";
+  $("list-value").value = "";
+  renderListChoices();
+  renderListItems();
+  dialog.show();
+}
+
+function renderListChoices() {
+  if (!listEdit.withChoices) return;
+  const filter = $("list-filter").value.trim().toLowerCase();
+  const used = new Set(listEdit.items.map((i) => i.value));
+  $("list-choices").innerHTML = listEdit.row.choices
+    .map((c, i) => ({ ...c, i }))
+    .filter((c) => c.label !== "" || c.icon)
+    .filter((c) => !listEdit.row.unique || !used.has(String(c.i)))
+    .filter((c) => !filter || c.label.toLowerCase().includes(filter))
+    .map((c) => `<option value="${c.i}">${escapeHtml(c.label)}</option>`)
+    .join("");
+}
+
+function renderListItems(selected = []) {
+  $("list-items").innerHTML = listEdit.items
+    .map((item, i) => `<option value="${i}"${selected.includes(i) ? " selected" : ""}>${escapeHtml(item.label)}</option>`)
+    .join("");
+}
+
+function listAdd() {
+  if (listEdit.withChoices) {
+    const chosen = [...$("list-choices").selectedOptions].map((o) => Number(o.value));
+    for (const i of chosen) listEdit.items.push({ label: listEdit.row.choices[i].label, value: String(i) });
+    renderListChoices();
+    renderListItems();
+  } else {
+    const input = $("list-value");
+    const value = input.value;
+    if (value === "" ) return;
+    if (listEdit.row.unique && listEdit.items.some((i) => i.value === value)) {
+      error(`'${value}' is already in the list.`);
+      return;
+    }
+    listEdit.items.push({ label: value, value });
+    input.value = "";
+    renderListItems([listEdit.items.length - 1]);
+    input.focus();
+  }
+}
+
+function listRemove() {
+  const chosen = new Set([...$("list-items").selectedOptions].map((o) => Number(o.value)));
+  listEdit.items = listEdit.items.filter((_, i) => !chosen.has(i));
+  renderListChoices();
+  renderListItems();
+}
+
+function listMove(delta) {
+  const chosen = [...$("list-items").selectedOptions].map((o) => Number(o.value)).sort((a, b) => a - b);
+  if (!chosen.length) return;
+  const items = listEdit.items;
+  if (delta < 0 && chosen[0] === 0) return;
+  if (delta > 0 && chosen[chosen.length - 1] === items.length - 1) return;
+  const order = delta < 0 ? chosen : [...chosen].reverse();
+  for (const i of order) [items[i], items[i + delta]] = [items[i + delta], items[i]];
+  renderListItems(chosen.map((i) => i + delta));
+}
+
+function setupListEditor() {
+  $("list-add").addEventListener("click", listAdd);
+  $("list-remove").addEventListener("click", listRemove);
+  $("list-up").addEventListener("click", () => listMove(-1));
+  $("list-down").addEventListener("click", () => listMove(1));
+  $("list-choices").addEventListener("dblclick", listAdd);
+  $("list-items").addEventListener("dblclick", listRemove);
+  $("list-filter").addEventListener("sl-input", renderListChoices);
+  $("list-value").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      listAdd();
+    }
+  });
+  $("list-cancel").addEventListener("click", () => $("list-dialog").hide());
+  $("list-ok").addEventListener("click", () => {
+    const { key, row, items } = listEdit;
+    const result = api.setList(key, row.id, items.map((i) => i.value));
+    if (!result.ok) {
+      error(result.error);
+      return;
+    }
+    $("list-dialog").hide();
+    afterCommand(result, `Set ${row.name}`);
+  });
+}
+
+// ------------------------------------------------------------------ toolbar, theme, page
+
+function setupToolbar() {
+  $("undo-button").addEventListener("click", undo);
+  $("redo-button").addEventListener("click", redo);
+  $("save-button").addEventListener("click", save);
+  $("open-button").addEventListener("click", () => {
+    if (window.editorDirty && !confirm("Discard unsaved changes and open other files?")) return;
+    chosen.metamodel = chosen.model = null;
+    $("metamodel-file-name").textContent = $("model-file-name").textContent = "No file chosen";
+    $("metamodel-file").value = $("model-file").value = "";
+    $("welcome-open").disabled = true;
+    $("document").hidden = true;
+    $("save-button").disabled = true;
+    $("undo-button").disabled = $("redo-button").disabled = true;
+    info = null;
+    window.editorDirty = false;
+    history.replaceState(null, "", location.pathname);
+    document.title = "EMF Tree Editor";
+    showWelcome();
+  });
+  $("expand-all").addEventListener("click", () => tree && tree.expandAll(true, { depth: 6 }));
+  $("collapse-all").addEventListener("click", () => tree && tree.expandAll(false));
+  $("property-filter").addEventListener("sl-input", () => showProperties(propertiesKey));
+  $("problems-close").addEventListener("click", () => $("problems-dialog").hide());
+  $("save-cancel").addEventListener("click", () => $("save-dialog").hide());
+  setupListEditor();
+}
+
+function setupTheme() {
+  const stored = localStorage.getItem("emf-editor-theme");
+  const dark = stored ? stored === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+  applyTheme(dark);
+  $("theme-button").addEventListener("click", () => {
+    const nowDark = !document.documentElement.classList.contains("sl-theme-dark");
+    localStorage.setItem("emf-editor-theme", nowDark ? "dark" : "light");
+    applyTheme(nowDark);
+  });
+}
+
+function applyTheme(dark) {
+  document.documentElement.classList.toggle("sl-theme-dark", dark);
+  document.documentElement.classList.toggle("sl-theme-light", !dark);
+  $("theme-button").name = dark ? "sun" : "moon";
+}
+
+window.addEventListener("beforeunload", (e) => {
+  if (window.editorDirty) {
+    e.preventDefault();
+    e.returnValue = "";
+  }
+});
+
+// Start once the Shoelace components used by script are defined
+Promise.all(["sl-dialog", "sl-button", "sl-split-panel", "sl-tooltip", "sl-select", "sl-option", "sl-input",
+  "sl-textarea", "sl-checkbox", "sl-menu", "sl-menu-item", "sl-divider", "sl-alert", "sl-icon-button"]
+  .map((tag) => customElements.whenDefined(tag))).then(start);

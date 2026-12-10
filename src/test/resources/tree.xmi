@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<tree:Tree xmi:version="2.0" xmlns:xmi="http://www.omg.org/XMI" xmlns:tree="http://example.org/tree" label="root" weight="1">
+  <children label="a" weight="2">
+    <children label="a1" leaf="true" related="/"/>
+    <children label="a2" leaf="true"/>
+  </children>
+  <children label="b" related="//@children.0/@children.1">
+    <children label="b1" leaf="true"/>
+  </children>
+</tree:Tree>

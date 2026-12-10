@@ -1,0 +1,10 @@
+@namespace(uri="http://example.org/tree", prefix="tree")
+package tree;
+
+class Tree {
+	attr String label;
+	attr int weight;
+	attr boolean leaf;
+	val Tree[*] children;
+	ref Tree[0..1] related;
+}

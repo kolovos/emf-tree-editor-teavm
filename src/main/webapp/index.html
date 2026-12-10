@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EMF Tree Editor</title>
+  <link rel="icon" href="icons/org.eclipse.emf.ecore.edit/full/obj16/EPackage.gif">
+  <link rel="stylesheet" href="vendor/shoelace/themes/light.css">
+  <link rel="stylesheet" href="vendor/shoelace/themes/dark.css">
+  <link rel="stylesheet" href="vendor/bootstrap-icons/bootstrap-icons.min.css">
+  <link rel="stylesheet" href="vendor/wunderbaum/wunderbaum.css">
+  <link rel="stylesheet" href="app.css">
+  <!-- Shoelace loads components with import(), which needs an absolute base path -->
+  <script data-shoelace="">document.currentScript.dataset.shoelace = new URL("vendor/shoelace", location.href).href;</script>
+  <script type="module" src="vendor/shoelace/shoelace-autoloader.js"></script>
+  <script src="vendor/wunderbaum/wunderbaum.umd.min.js"></script>
+</head>
+<body>
+  <header class="toolbar">
+    <div class="brand">
+      <img src="icons/org.eclipse.emf.ecore.edit/full/obj16/EPackage.gif" alt="">
+      <span>EMF Tree Editor</span>
+    </div>
+    <div class="document" id="document" hidden>
+      <span class="file-name" id="file-name"></span>
+      <span class="dirty" id="dirty" title="Unsaved changes" hidden></span>
+      <sl-badge id="mode" variant="neutral" pill></sl-badge>
+    </div>
+    <div class="actions">
+      <sl-tooltip content="Open other files">
+        <sl-button size="small" id="open-button"><sl-icon slot="prefix" name="folder2-open"></sl-icon>Open</sl-button>
+      </sl-tooltip>
+      <sl-button-group label="Edit">
+        <sl-tooltip id="undo-tip" content="Undo">
+          <sl-button size="small" id="undo-button" disabled><sl-icon name="arrow-counterclockwise" label="Undo"></sl-icon></sl-button>
+        </sl-tooltip>
+        <sl-tooltip id="redo-tip" content="Redo">
+          <sl-button size="small" id="redo-button" disabled><sl-icon name="arrow-clockwise" label="Redo"></sl-icon></sl-button>
+        </sl-tooltip>
+      </sl-button-group>
+      <sl-tooltip content="Save (download)">
+        <sl-button size="small" variant="primary" id="save-button" disabled><sl-icon slot="prefix" name="download"></sl-icon>Save</sl-button>
+      </sl-tooltip>
+      <sl-tooltip content="Switch light/dark theme">
+        <sl-icon-button id="theme-button" name="circle-half" label="Theme"></sl-icon-button>
+      </sl-tooltip>
+    </div>
+  </header>
+
+  <main>
+    <div id="loading" class="centered">
+      <sl-spinner></sl-spinner>
+      <p id="loading-text">Loading the editor…</p>
+    </div>
+
+    <section id="welcome" class="welcome" hidden>
+      <sl-card class="welcome-card">
+        <div slot="header" class="welcome-header">
+          <h1>Open a model</h1>
+          <p>Choose a metamodel (<code>.ecore</code> or Emfatic <code>.emf</code>) and a model (<code>.xmi</code>) to edit.
+             Leave the model out to edit the metamodel itself.</p>
+        </div>
+        <div class="drop-zone" id="drop-zone">
+          <sl-icon name="upload"></sl-icon>
+          <p>Drop files here, or choose them below</p>
+        </div>
+        <div class="file-pickers">
+          <label class="file-picker">
+            <span class="file-picker-label">Metamodel <span class="required">*</span></span>
+            <input type="file" id="metamodel-file" accept=".ecore,.emf,.xmi,.xml">
+            <span class="file-picker-name" id="metamodel-file-name">No file chosen</span>
+          </label>
+          <label class="file-picker">
+            <span class="file-picker-label">Model <span class="optional">(optional)</span></span>
+            <input type="file" id="model-file">
+            <span class="file-picker-name" id="model-file-name">No file chosen</span>
+          </label>
+        </div>
+        <div slot="footer" class="welcome-footer">
+          <div class="examples">
+            Examples:
+            <a href="?metamodel=examples/library.ecore&amp;model=examples/library.xmi">library model</a> ·
+            <a href="?metamodel=examples/tree.emf&amp;model=examples/tree.xmi">tree model (Emfatic)</a> ·
+            <a href="?metamodel=examples/library.ecore">library metamodel</a>
+          </div>
+          <sl-button variant="primary" id="welcome-open" disabled>Open</sl-button>
+        </div>
+      </sl-card>
+      <p class="hint">You can also open files from URLs: <code>?metamodel=&lt;url&gt;&amp;model=&lt;url&gt;</code></p>
+    </section>
+
+    <sl-split-panel id="editor" position="58" hidden>
+      <sl-icon slot="divider" name="grip-vertical"></sl-icon>
+      <div slot="start" class="pane tree-pane">
+        <div class="pane-header">
+          <span class="pane-title"><sl-icon name="diagram-3"></sl-icon> Tree</span>
+          <span class="pane-actions">
+            <sl-tooltip content="Expand all"><sl-icon-button name="arrows-expand" label="Expand all" id="expand-all"></sl-icon-button></sl-tooltip>
+            <sl-tooltip content="Collapse all"><sl-icon-button name="arrows-collapse" label="Collapse all" id="collapse-all"></sl-icon-button></sl-tooltip>
+          </span>
+        </div>
+        <div id="tree" class="wb-skeleton wb-initializing wb-no-select"></div>
+      </div>
+      <div slot="end" class="pane properties-pane">
+        <div class="pane-header">
+          <span class="pane-title"><sl-icon name="list-ul"></sl-icon> Properties</span>
+          <sl-input id="property-filter" size="small" placeholder="Filter" clearable>
+            <sl-icon name="search" slot="prefix"></sl-icon>
+          </sl-input>
+        </div>
+        <div id="properties" class="properties"></div>
+      </div>
+    </sl-split-panel>
+  </main>
+
+  <footer class="status-bar">
+    <span id="status">Ready</span>
+    <span id="selection-info"></span>
+  </footer>
+
+  <!-- Context menu, positioned at the pointer -->
+  <div id="context-menu" class="context-menu" hidden></div>
+
+  <!-- Editor for many-valued properties -->
+  <sl-dialog id="list-dialog" class="list-dialog">
+    <div class="list-editor">
+      <div class="list-column" id="list-source">
+        <div class="list-column-title">Choices</div>
+        <sl-input id="list-filter" size="small" placeholder="Filter" clearable></sl-input>
+        <select id="list-choices" multiple></select>
+        <div id="list-value-entry" class="list-value-entry" hidden>
+          <sl-input id="list-value" size="small" placeholder="New value"></sl-input>
+        </div>
+      </div>
+      <div class="list-buttons">
+        <sl-tooltip content="Add"><sl-icon-button name="arrow-right" label="Add" id="list-add"></sl-icon-button></sl-tooltip>
+        <sl-tooltip content="Remove"><sl-icon-button name="arrow-left" label="Remove" id="list-remove"></sl-icon-button></sl-tooltip>
+        <sl-tooltip content="Move up"><sl-icon-button name="arrow-up" label="Up" id="list-up"></sl-icon-button></sl-tooltip>
+        <sl-tooltip content="Move down"><sl-icon-button name="arrow-down" label="Down" id="list-down"></sl-icon-button></sl-tooltip>
+      </div>
+      <div class="list-column">
+        <div class="list-column-title">Feature</div>
+        <select id="list-items" multiple></select>
+      </div>
+    </div>
+    <sl-button slot="footer" id="list-cancel">Cancel</sl-button>
+    <sl-button slot="footer" variant="primary" id="list-ok">OK</sl-button>
+  </sl-dialog>
+
+  <!-- Problems found when opening files -->
+  <sl-dialog id="problems-dialog" label="The files could not be opened">
+    <div class="problems-intro"><sl-icon name="exclamation-triangle"></sl-icon> <span id="problems-message"></span></div>
+    <ul id="problems-list" class="problems-list"></ul>
+    <sl-button slot="footer" variant="primary" id="problems-close">Close</sl-button>
+  </sl-dialog>
+
+  <!-- Saving a metamodel: as Ecore, Emfatic or both -->
+  <sl-dialog id="save-dialog" label="Save metamodel">
+    <p>Download the metamodel as Ecore XMI, as Emfatic source, or both.</p>
+    <div id="save-files" class="save-files"></div>
+    <sl-button slot="footer" id="save-cancel">Close</sl-button>
+    <sl-button slot="footer" variant="primary" id="save-both"><sl-icon slot="prefix" name="download"></sl-icon>Download both</sl-button>
+  </sl-dialog>
+
+  <!-- Components that the script creates later: here so that Shoelace's autoloader defines them at startup -->
+  <div hidden>
+    <sl-select><sl-option></sl-option></sl-select><sl-input></sl-input><sl-textarea></sl-textarea>
+    <sl-checkbox></sl-checkbox><sl-menu><sl-menu-item></sl-menu-item></sl-menu><sl-divider></sl-divider>
+    <sl-alert></sl-alert><sl-icon-button></sl-icon-button>
+  </div>
+
+  <script src="teavm/classes.js" charset="utf-8"
+          onerror="window.teavmLoadError = true"></script>
+  <script src="app.js" charset="utf-8"></script>
+</body>
+</html>

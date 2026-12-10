@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<library:Library xmi:version="2.0" xmlns:xmi="http://www.omg.org/XMI" xmlns:library="http://example.org/library" name="City Library">
+  <writers name="Agatha Christie" books="//@books.0 //@books.1"/>
+  <writers name="Isaac Asimov" books="//@books.2"/>
+  <books title="Murder on the Orient Express" pages="256" available="true" price="9.99" authors="//@writers.0" sequel="//@books.1">
+    <tags>classic</tags>
+    <tags>train</tags>
+  </books>
+  <books title="Death on the Nile" pages="288" authors="//@writers.0"/>
+  <books title="Foundation" pages="255" category="ScienceFiction" available="true" authors="//@writers.1"/>
+  <branches name="North Branch"/>
+</library:Library>

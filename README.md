@@ -1,0 +1,62 @@
+# EMF Tree Editor (TeaVM)
+
+A browser-based tree editor for EMF models that works like EMF's reflective editor. EMF, EMF.Edit and Emfatic are compiled to JavaScript with [TeaVM](https://teavm.org), so it needs no server-side code.
+
+- **Model mode** (`?metamodel=…&model=…`): edits an XMI model conforming to an Ecore (`.ecore`) or Emfatic (`.emf`) metamodel. The metamodel is read-only.
+- **Metamodel mode** (`?metamodel=…` only): edits the metamodel itself as an Ecore tree, using EMF's Ecore item providers. Save downloads it as Ecore XMI and as Emfatic.
+
+Without parameters, the page asks for files to upload, either through file pickers or by drag-and-drop.
+
+## Build and run
+
+```sh
+mvn package                      # runs the JVM tests and writes target/webapp
+cd target/webapp && python3 -m http.server 8000
+open "http://localhost:8000/?metamodel=examples/library.ecore&model=examples/library.xmi"
+```
+
+`mvn package -Pdev` builds an unminified bundle, which is easier to debug.
+
+The parameters are URLs, relative to the page or absolute. A URL on another site is fetched only if that site allows cross-origin requests (CORS).
+
+## Features
+
+The editor follows the reflective editor's behaviour because it uses EMF.Edit itself (`ReflectiveItemProviderAdapterFactory`, `EcoreItemProviderAdapterFactory`, `AdapterFactoryEditingDomain`):
+
+- **Tree:** EMF.Edit labels and icons, lazy expansion, and multi-selection with Ctrl/⌘-click and Shift-click.
+- **Context menu:**
+  - New Child and New Sibling, from EMF.Edit's child descriptors. On the resource node, New Child creates root objects.
+  - Undo and Redo, labelled with the command.
+  - Cut, Copy, Paste and Delete. Delete also removes references to the deleted objects.
+- **Drag and drop:** drop before, on or after a node (`DragAndDropCommand`). Hold Alt (macOS) or Ctrl to copy instead of moving.
+- **Properties view:** built from EMF.Edit property descriptors. It provides:
+  - text fields, validated against the attribute's data type
+  - checkboxes for booleans
+  - dropdowns for enums and single references
+  - a dialog editor for many-valued features, like EMF's FeatureEditorDialog
+  - Restore Default Value
+- **Undo:** every change goes through the command stack.
+- **Keyboard:** ⌘/Ctrl + Z/Y/X/C/V/S, and Delete.
+- **Saving:** downloads the file. The dirty indicator clears after saving, and the page warns before closing with unsaved changes.
+- **Theme:** light or dark.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `src/main/java/emfeditor/core/` | `EditorSession` (EMF.Edit session and JSON API), `ModelLoader` (Ecore, Emfatic and XMI I/O). Plain Java, tested on the JVM. |
+| `src/main/java/emfeditor/Main.java` | Functions exported to JavaScript (`emfOpen`, `emfChildren`, `emfMenu`, …). |
+| `src/main/java/emfeditor/teavm/` | TeaVM compiler plugin and replacements that adapt EMF and Xerces to the browser. |
+| `src/main/java/org/teavm/classlib/…` | Classes that TeaVM's class library lacks (single-threaded `java.util.concurrent`, …). |
+| `src/main/webapp/` | `index.html`, `app.js`, `app.css`, EMF icons, examples, and vendored UI libraries. |
+| `scripts/GenerateEmfResources.java` | Regenerates `EmfStrings.java` and `webapp/icons/` from the EMF jars. Run it after changing EMF versions. |
+| `scripts/fetch-vendor.sh` | Re-downloads Shoelace, Wunderbaum and Bootstrap Icons into `webapp/vendor/`. |
+
+## Browser adaptations
+
+`BrowserCompatPlugin` rewrites library bytecode at compile time, so the libraries' sources are not changed. It makes these changes:
+
+- EMF's `plugin.properties` strings and icons come from generated tables instead of jar resources.
+- JAXP and Xerces factories create the Xerces implementations directly instead of looking them up by class name.
+- Xerces' `user.dir`-based resolution of relative system ids uses `file:///`.
+- Eclipse platform calls (`Platform.isRunning`, the extension registry, the workspace) report that Eclipse is not running.
