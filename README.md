@@ -19,6 +19,10 @@ open "http://localhost:8000/?metamodel=examples/library.ecore&model=examples/lib
 
 The parameters are URLs, relative to the page or absolute. A URL on another site is fetched only if that site allows cross-origin requests (CORS).
 
+## Deployment
+
+`.github/workflows/pages.yml` builds the site with `mvn package` on every push and publishes `target/webapp` to GitHub Pages. Enable it once in the repository's **Settings → Pages → Source: GitHub Actions**.
+
 ## Features
 
 The editor follows the reflective editor's behaviour because it uses EMF.Edit itself (`ReflectiveItemProviderAdapterFactory`, `EcoreItemProviderAdapterFactory`, `AdapterFactoryEditingDomain`):
