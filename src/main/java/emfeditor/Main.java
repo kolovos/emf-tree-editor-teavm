@@ -8,7 +8,7 @@ import emfeditor.core.ModelLoader;
 import org.teavm.jso.JSExport;
 
 /**
- * Browser entry point, compiled to JavaScript by TeaVM. The page (app.js) calls the exported
+ * Browser entry point, compiled to JavaScript by TeaVM. The page (src/main/ts, bundled into app.js) calls the exported
  * functions, which delegate to the current {@link EditorSession} and return JSON strings.
  * Lists of tree keys are passed in as JSON arrays of strings.
  */

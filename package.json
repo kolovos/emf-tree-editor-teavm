@@ -1,0 +1,17 @@
+{
+  "name": "emf-tree-editor-ui",
+  "private": true,
+  "description": "The EMF tree editor's user interface (TypeScript), bundled into target/webapp/app.js",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "bundle": "esbuild src/main/ts/main.ts --bundle --format=iife --target=es2020 --sourcemap --charset=utf8 --outfile=target/webapp/app.js",
+    "build": "npm run typecheck && npm run bundle",
+    "watch": "npm run bundle -- --watch"
+  },
+  "devDependencies": {
+    "@shoelace-style/shoelace": "2.20.1",
+    "esbuild": "0.24.2",
+    "typescript": "5.7.3",
+    "wunderbaum": "0.15.0"
+  }
+}

@@ -34,6 +34,8 @@ open "http://localhost:8000/?metamodel=examples/library.ecore&model=examples/lib
 
 `mvn package -Pdev` builds an unminified bundle, which is easier to debug.
 
+The user interface is TypeScript (`src/main/ts/`). `mvn package` downloads Node into `target/` (once; it is cached in `~/.m2`), type-checks the code and bundles it into `target/webapp/app.js` with a source map. When working on the UI alone, rebuild just the bundle with `npm run build`, or keep it up to date with `npm run watch` while the page is served from `target/webapp`.
+
 The parameters are URLs, relative to the page or absolute. A URL on another site is fetched only if that site allows cross-origin requests (CORS).
 
 ## Deployment
@@ -68,11 +70,13 @@ The editor follows the reflective editor's behaviour because it uses EMF.Edit it
 
 | Path | What |
 |---|---|
-| `src/main/java/emfeditor/core/` | `EditorSession` (EMF.Edit session and JSON API), `ModelLoader` (Ecore, Emfatic and XMI I/O). Plain Java, tested on the JVM. |
+| `src/main/java/emfeditor/core/` | Plain Java, tested on the JVM. `EditorSession` is the EMF.Edit session's JSON API for the page; it delegates to `TreeNodes` (tree items and element links), `Menus` (context menu, New Child/Sibling), `Clipboard`, `DragDrop` (with `InsertDrop` and `FeatureDropCommand`), `Properties` and `Saver`. `SessionContext` and `SessionDomain` set up item providers and the editing domain; `ModelLoader` reads and writes Ecore, Emfatic and XMI. |
 | `src/main/java/emfeditor/Main.java` | Functions exported to JavaScript (`emfOpen`, `emfChildren`, `emfMenu`, …). |
 | `src/main/java/emfeditor/teavm/` | TeaVM compiler plugin and replacements that adapt EMF and Xerces to the browser. |
 | `src/main/java/org/teavm/classlib/…` | Classes that TeaVM's class library lacks (single-threaded `java.util.concurrent`, …). |
-| `src/main/webapp/` | `index.html`, `app.js`, `app.css`, EMF icons, examples, and vendored UI libraries. |
+| `src/main/ts/` | The user interface, in TypeScript: `api/` (typed calls of the Java functions and the JSON they return), `tree/` (the tree, refreshing it after commands, selection, drag and drop), `menu/` (context menu, feature chooser), `properties/` (properties view and editors), `open/` (opening files and the welcome page), and `commands.ts`, `links.ts`, `save.ts`, `keyboard.ts`, `toolbar.ts`; `main.ts` starts it. |
+| `src/main/webapp/` | `index.html`, `app.css`, EMF icons, examples, and vendored UI libraries. |
+| `package.json`, `tsconfig.json` | The UI's build: TypeScript (strict) and esbuild; Wunderbaum and Shoelace are installed for their types only. |
 | `scripts/GenerateEmfResources.java` | Regenerates `EmfStrings.java` and `webapp/icons/` from the EMF jars. Run it after changing EMF versions. |
 | `scripts/fetch-vendor.sh` | Re-downloads Shoelace, Wunderbaum and Bootstrap Icons into `webapp/vendor/`. |
 

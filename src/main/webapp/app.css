@@ -189,7 +189,7 @@ main {
   --wb-drop-source-color: var(--sl-color-neutral-200);
   --wb-dim-color: var(--sl-color-neutral-500);
   --wb-error-color: var(--sl-color-danger-600);
-  /* Rows are 26px (rowHeightPx in app.js): make icons and expanders as tall as the row's content, so they are centred */
+  /* Rows are 26px (rowHeightPx in src/main/ts/tree/tree.ts): make icons and expanders as tall as the row's content, so they are centred */
   --wb-icon-outer-height: 24px;
 }
 

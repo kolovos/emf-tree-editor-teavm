@@ -30,7 +30,7 @@ rm -rf "$VENDOR/shoelace/react" "$VENDOR/shoelace/translations" "$VENDOR/shoelac
 rm -f "$VENDOR/shoelace/custom-elements.json" "$VENDOR/shoelace/vscode.html-custom-data.json" "$VENDOR/shoelace/web-types.json"
 find "$VENDOR/shoelace" \( -name '*.map' -o -name '*.d.ts' \) -delete
 # Only the icons that the page uses: any quoted word in the page or its script that names an icon
-ICONS=$(grep -ho '"[a-z0-9-]*"' src/main/webapp/index.html src/main/webapp/app.js | tr -d '"' | sort -u)
+ICONS=$(grep -ho '"[a-z0-9-]*"' src/main/webapp/index.html $(find src/main/ts -name "*.ts") | tr -d '"' | sort -u)
 mkdir "$TMP/icons"
 for icon in $ICONS; do
   if [ -f "$VENDOR/shoelace/assets/icons/$icon.svg" ]; then cp "$VENDOR/shoelace/assets/icons/$icon.svg" "$TMP/icons/"; fi
