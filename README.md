@@ -47,7 +47,7 @@ The parameters are URLs, relative to the page or absolute. A URL on another site
 The editor follows the reflective editor's behaviour because it uses EMF.Edit itself (`ReflectiveItemProviderAdapterFactory`, `EcoreItemProviderAdapterFactory`, `AdapterFactoryEditingDomain`):
 
 - **Tree:** EMF.Edit labels and icons, lazy expansion, and multi-selection with Ctrl/⌘-click and Shift-click.
-  - Each element shows, dimmed after its label, the containment feature that holds it (e.g. `firstElements`). The tag button in the tree header shows or hides these.
+  - The tag button in the tree header shows, dimmed after each element's label, the containment feature that holds it (e.g. `First Elements`). It is off by default.
   - The **Aa** button shows or hides element types (e.g. "Writer" in "Writer Agatha Christie"). Elements without a label always show their type. The setting is kept for models and metamodels separately; by default, like EMF's editors, types are shown in models and hidden in metamodels.
 - **Context menu:**
   - New Child and New Sibling, from EMF.Edit's child descriptors. On the resource node, New Child creates root objects.

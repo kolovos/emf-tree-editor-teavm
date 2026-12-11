@@ -15,9 +15,9 @@ export function setShowTypes(on: boolean): void {
   localStorage.setItem(typesKey(), String(on));
 }
 
-/** Whether the tree shows each element's containing feature. */
+/** Whether the tree shows each element's containing feature: off unless turned on. */
 export function showFeatures(): boolean {
-  return localStorage.getItem(FEATURES_KEY) !== "false";
+  return localStorage.getItem(FEATURES_KEY) === "true";
 }
 
 export function setShowFeatures(on: boolean): void {
