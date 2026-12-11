@@ -69,6 +69,16 @@ public class Main {
     }
 
     @JSExport
+    public static String emfFragment(String key) {
+        return guard(() -> session.fragment(key));
+    }
+
+    @JSExport
+    public static String emfLocate(String fragment) {
+        return guard(() -> session.locate(fragment));
+    }
+
+    @JSExport
     public static String emfChildren(String key) {
         return guard(() -> session.children(key));
     }

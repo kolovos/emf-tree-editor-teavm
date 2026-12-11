@@ -33,6 +33,8 @@ const api = {
   setList: (key, id, items) => JSON.parse(emfSetList(key, id, JSON.stringify(items))),
   reset: (key, id) => JSON.parse(emfReset(key, id)),
   save: () => JSON.parse(emfSave()),
+  fragment: (key) => JSON.parse(emfFragment(key)).fragment,
+  locate: (fragment) => JSON.parse(emfLocate(fragment)),
 };
 
 // ------------------------------------------------------------------ helpers
@@ -99,6 +101,7 @@ let info = null;          // from emfOpen: {mode, fileName, metamodelName, root,
 let propertiesKey = null; // key of the object shown in the properties view
 let anchorKey = null;     // start of shift-click range selection
 let dragKeys = [];        // keys being dragged
+let pendingElement = null; // ?element=<URI fragment> to reveal once the tree is built
 
 /** The keys of the selected nodes: the selected ones, or else the active one. */
 function selectedKeys() {
@@ -127,6 +130,7 @@ async function start() {
   const params = new URLSearchParams(location.search);
   const metamodelUrl = params.get("metamodel");
   const modelUrl = params.get("model");
+  pendingElement = params.get("element");
   if (!metamodelUrl) {
     if (modelUrl) error("A model was given without its metamodel: add ?metamodel=<url>.");
     showWelcome();
@@ -382,6 +386,7 @@ function createTree() {
         anchorKey = e.node.key;
       }
       showProperties(e.node.key);
+      updateElementParam(e.node.key);
     },
     click: (e) => {
       const ev = e.event;
@@ -441,8 +446,11 @@ function createTree() {
       dragEnd: () => { dragKeys = []; },
     },
   });
-  // Show the first object, as EMF's editor does
-  setTimeout(() => {
+  // Show the element named by ?element=, or else the first object, as EMF's editor does
+  setTimeout(async () => {
+    const fragment = pendingElement;
+    pendingElement = null;
+    if (fragment && await revealElement(fragment)) return;
     const first = tree.root.children?.[0]?.children?.[0] || tree.root.children?.[0];
     if (first) {
       first.setExpanded(true).catch(() => {});
@@ -587,6 +595,65 @@ async function reveal(path) {
   return node;
 }
 
+// ------------------------------------------------------------------ links to elements
+
+/**
+ * Whether the page's URL can reopen the current document, so that it can link to elements in it: the files came
+ * from URLs (not uploads) and are not new.
+ */
+function linkable() {
+  const params = new URLSearchParams(location.search);
+  const metamodel = params.get("metamodel");
+  return !!info && !!metamodel && metamodel !== "new" && params.get("model") !== "new";
+}
+
+/** The current URL's query with ?element= set to the fragment, or removed when it is null. */
+function searchWithElement(fragment) {
+  // Edit the query text rather than re-encoding it with URLSearchParams, so the other parameters stay as written
+  let search = location.search.replace(/([?&])element=[^&]*(&|$)/, (m, before, after) => (after ? before : "")).replace(/^\?$/, "");
+  if (fragment == null) return search;
+  // Keep the characters common in fragments (//@books.1, //Book/title) readable
+  const value = encodeURIComponent(fragment).replace(/%2F/g, "/").replace(/%40/g, "@").replace(/%3A/g, ":");
+  return (search ? search + "&" : "?") + "element=" + value;
+}
+
+/** Keeps ?element= in step with the active element, so the address bar always links to it. */
+function updateElementParam(key) {
+  if (!linkable()) return;
+  const search = searchWithElement(api.fragment(key));
+  if (search !== location.search) history.replaceState(null, "", location.pathname + search + location.hash);
+}
+
+/** A link to the element, or null if it has none. */
+function elementLink(key) {
+  const fragment = linkable() ? api.fragment(key) : null;
+  return fragment == null ? null : location.origin + location.pathname + searchWithElement(fragment);
+}
+
+async function copyLink(key) {
+  const link = elementLink(key);
+  if (!link) return;
+  try {
+    await navigator.clipboard.writeText(link);
+    toast("Link copied: " + link, "success", "link-45deg");
+  } catch (e) {
+    showProblems("The link could not be copied to the clipboard.", [link]);
+  }
+}
+
+/** Reveals and selects the element with the URI fragment; warns and returns false if there is none. */
+async function revealElement(fragment) {
+  const found = api.locate(fragment);
+  const node = found.ok ? await reveal(found.path) : null;
+  if (!node) {
+    toast(found.error || `Could not show the element ${fragment}.`, "warning", "exclamation-triangle", 8000);
+    return false;
+  }
+  await node.setActive(true);
+  node.scrollIntoView();
+  return true;
+}
+
 /** Handles the result of a command: refresh, then select the affected objects, as EMF does. */
 async function afterCommand(result, done) {
   if (!result.ok) {
@@ -620,6 +687,8 @@ async function afterCommand(result, done) {
   }
   const active = tree.getActiveNode();
   showProperties(active ? active.key : propertiesKey);
+  // Positional fragments (e.g. //@books.1) change when objects move
+  if (active) updateElementParam(active.key);
   updateState(result.state);
   updateSelectionInfo();
   if (done) setStatus(done);
@@ -798,6 +867,7 @@ function openContextMenu(x, y) {
   const keys = selectedKeys();
   const menu = api.menu(keys);
   const state = menu.state;
+  const link = keys.length === 1 ? elementLink(keys[0]) : null;
   const container = $("context-menu");
   container.innerHTML = `<sl-menu>
     ${submenu("New Child", "plus-square", menu.newChild, "child:")}
@@ -811,6 +881,8 @@ function openContextMenu(x, y) {
     ${menuItem("paste", "Paste", { disabled: !menu.canPaste, iconName: "clipboard", shortcutText: MOD + "V" })}
     <sl-divider></sl-divider>
     ${menuItem("delete", "Delete", { disabled: !menu.canDelete, iconName: "trash3", shortcutText: isMac ? "⌫" : "Del" })}
+    <sl-divider></sl-divider>
+    ${menuItem("link", "Copy Link", { disabled: !link, iconName: "link-45deg" })}
   </sl-menu>`;
   container.hidden = false;
   // Keep the menu on screen
@@ -839,7 +911,8 @@ function runMenuAction(value, keys) {
   } else if (value.startsWith("sibling:")) {
     afterCommand(api.createChild(Number(value.substring(8)), true), "Created a sibling");
   } else {
-    ({ undo, redo, cut: () => cut(keys), copy: () => copy(keys), paste: () => paste(keys), delete: () => remove(keys) })[value]?.();
+    ({ undo, redo, cut: () => cut(keys), copy: () => copy(keys), paste: () => paste(keys), delete: () => remove(keys),
+      link: () => copyLink(keys[0]) })[value]?.();
   }
 }
 

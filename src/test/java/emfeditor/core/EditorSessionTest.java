@@ -155,6 +155,26 @@ class EditorSessionTest {
     }
 
     @Test
+    void locatesElementsByFragment() throws Exception {
+        EditorSession session = library();
+        EObject library = root(session);
+        EObject book = (EObject) ((List<?>) library.eGet(library.eClass().getEStructuralFeature("books"))).get(1);
+        String fragment = session.fragment(session.key(book));
+        assertTrue(fragment.contains("\"fragment\":\"//@books.1\""), fragment);
+        String found = session.locate("//@books.1");
+        assertTrue(found.contains("\"path\":[\"" + session.key(session.getResource()) + "\",\""
+                + session.key(library) + "\",\"" + session.key(book) + "\"]"), found);
+        assertTrue(session.locate("//@books.99").contains("\"error\":\"There is no element //@books.99"));
+        assertTrue(session.locate("//@nonsense").contains("error"));
+        assertTrue(session.fragment(session.key(session.getResource())).contains("\"fragment\":null"));
+
+        // Ecore uses name-based fragments
+        EditorSession metamodel = EditorSession.open("library.ecore", resource("library.ecore"), null, null);
+        String title = metamodel.locate("//Book/title");
+        assertTrue(title.contains("\"ok\":true"), title);
+    }
+
+    @Test
     void createsNewModel() throws Exception {
         EditorSession session = EditorSession.newModel("library.ecore", resource("library.ecore"));
         assertEquals(EditorSession.Mode.MODEL, session.getMode());

@@ -10,6 +10,8 @@ Either parameter can be `new` to start from scratch:
 - `?metamodel=new` creates a new metamodel holding one empty EPackage, edited in metamodel mode.
 - `?metamodel=…&model=new` creates a new, empty model conforming to the metamodel. Add root objects with **New Child** on the resource node.
 
+`element` links to an element: it is selected and revealed when the page opens. Its value is the element's EMF URI fragment, such as `//@books.1` in an XMI model (or the element's ID, if it has one) or `//Book/title` in a metamodel. The address bar follows the selected element, and **Copy Link** in the context menu copies a link to it. Links work for documents opened from URLs, not for uploaded or new ones. Positional fragments such as `//@books.1` change when elements are added, moved or removed above them.
+
 Without parameters, the page asks for files to upload, either through file pickers or by drag-and-drop. It also has **New metamodel** and **New model** buttons.
 
 ## Try it
@@ -19,6 +21,7 @@ The editor is published at **https://kolovos.github.io/emf-tree-editor-teavm/**.
 - [Model mode with the bundled example](https://kolovos.github.io/emf-tree-editor-teavm/?metamodel=examples/library.ecore&model=examples/library.xmi): `?metamodel=examples/library.ecore&model=examples/library.xmi`
 - [Metamodel mode with a remote metamodel](https://kolovos.github.io/emf-tree-editor-teavm/?metamodel=https://raw.githubusercontent.com/eclipse-emf/org.eclipse.emf/master/examples/org.eclipse.emf.examples.library/model/extlibrary.ecore): EMF's `extlibrary.ecore`, fetched from GitHub
 - [A new model conforming to the bundled library metamodel](https://kolovos.github.io/emf-tree-editor-teavm/?metamodel=examples/library.ecore&model=new): `?metamodel=examples/library.ecore&model=new`
+- [An element of the remote metamodel](https://kolovos.github.io/emf-tree-editor-teavm/?metamodel=https://raw.githubusercontent.com/eclipse-emf/org.eclipse.emf/master/examples/org.eclipse.emf.examples.library/model/extlibrary.ecore&element=//Library/stock): `&element=//Library/stock`
 - [A new metamodel](https://kolovos.github.io/emf-tree-editor-teavm/?metamodel=new): `?metamodel=new`
 
 ## Build and run

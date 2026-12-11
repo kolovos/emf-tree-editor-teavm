@@ -265,6 +265,40 @@ public class EditorSession {
         return path;
     }
 
+    /**
+     * The URI fragment that identifies an object in the edited resource, e.g. //@books.1 in XMI, //Book/title
+     * in Ecore, or the object's ID if it has one: {fragment}. The fragment is null for the resource itself and
+     * for objects outside it.
+     */
+    public String fragment(String key) {
+        Object object = ids.get(key);
+        String fragment = object instanceof EObject && ((EObject) object).eResource() == resource
+                ? resource.getURIFragment((EObject) object) : null;
+        return new Json().beginObject().prop("fragment", fragment).endObject().toString();
+    }
+
+    /**
+     * Finds the object with the given URI fragment in the edited resource: {path: [keys from the root down]},
+     * so the page can reveal it, or {error}.
+     */
+    public String locate(String fragment) {
+        EObject object = null;
+        try {
+            object = fragment == null || fragment.isEmpty() ? null : resource.getEObject(fragment);
+        } catch (RuntimeException e) {
+            // A malformed fragment, e.g. //@books.x
+        }
+        if (object == null || object.eResource() != resource) {
+            return error("There is no element " + fragment + " in " + fileName + ".");
+        }
+        Json json = new Json().beginObject().prop("ok", true);
+        json.key("path").beginArray();
+        for (String k : path(object)) {
+            json.value(k);
+        }
+        return json.endArray().endObject().toString();
+    }
+
     /** The keys of the object's ancestors, from the root down, followed by its own key. */
     private List<String> path(Object object) {
         List<String> path = new ArrayList<>();
