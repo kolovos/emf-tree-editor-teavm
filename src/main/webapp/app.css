@@ -222,8 +222,31 @@ main {
   image-rendering: pixelated;
 }
 
+/* The feature containing an element, after its title */
+#tree.wunderbaum span.wb-feature {
+  margin-left: var(--sl-spacing-x-small);
+  color: var(--sl-color-neutral-500);
+  font-size: var(--sl-font-size-x-small);
+  white-space: nowrap;
+}
+#tree.wunderbaum div.wb-row.wb-active span.wb-feature {
+  color: var(--sl-color-neutral-600);
+}
+
+#toggle-types.on::part(base),
+#toggle-features.on::part(base) {
+  color: var(--sl-color-primary-600);
+}
+
 #tree.wunderbaum span.wb-title {
   font-family: inherit;
+}
+
+/* While dragging, the parts of a row (title, icon, feature label, ...) do not receive pointer events, so drag
+   events target the row itself. Wunderbaum works out the drop position (before/on/after) from the pointer's
+   offset within the event's target, which is only right if that is the whole row. */
+#tree.dragging-nodes div.wb-row:not(.wb-drag-source) * {
+  pointer-events: none;
 }
 
 /* Drop markers */

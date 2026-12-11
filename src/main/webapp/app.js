@@ -22,11 +22,12 @@ const api = {
   delete: (keys) => JSON.parse(emfDelete(JSON.stringify(keys))),
   cut: (keys) => JSON.parse(emfCut(JSON.stringify(keys))),
   copy: (keys) => JSON.parse(emfCopy(JSON.stringify(keys))),
-  paste: (key) => JSON.parse(emfPaste(key)),
+  paste: (key, feature) => JSON.parse(emfPaste(key, feature ?? "")),
+  dropFeatures: (target, keys) => JSON.parse(emfDropFeatures(target, JSON.stringify(keys))).features || [],
   undo: () => JSON.parse(emfUndo()),
   redo: () => JSON.parse(emfRedo()),
   canDrop: (target, where, copy, keys) => emfCanDrop(target, where, copy, JSON.stringify(keys)),
-  drop: (target, where, copy, keys) => JSON.parse(emfDrop(target, where, copy, JSON.stringify(keys))),
+  drop: (target, where, copy, keys, feature) => JSON.parse(emfDrop(target, where, copy, JSON.stringify(keys), feature ?? "")),
   setText: (key, id, text) => JSON.parse(emfSetText(key, id, text)),
   setBoolean: (key, id, value) => JSON.parse(emfSetBoolean(key, id, value)),
   setChoice: (key, id, index) => JSON.parse(emfSetChoice(key, id, index)),
@@ -101,7 +102,15 @@ let info = null;          // from emfOpen: {mode, fileName, metamodelName, root,
 let propertiesKey = null; // key of the object shown in the properties view
 let anchorKey = null;     // start of shift-click range selection
 let dragKeys = [];        // keys being dragged
+// Whether the tree shows element types. Per mode, defaulting to EMF's editors: types in models, not in metamodels.
+const typesKey = () => "emf-editor-show-types-" + (info?.mode || "model");
+function showTypes() {
+  const stored = localStorage.getItem(typesKey());
+  return stored == null ? info?.mode !== "metamodel" : stored === "true";
+}
+let showFeatures = localStorage.getItem("emf-editor-show-features") !== "false"; // feature labels in the tree
 let pendingElement = null; // ?element=<URI fragment> to reveal once the tree is built
+const emptiedWhileExpanded = new Set(); // nodes that were open when they lost their last child, to reopen if refilled
 
 /** The keys of the selected nodes: the selected ones, or else the active one. */
 function selectedKeys() {
@@ -346,6 +355,7 @@ function showEditor() {
   }
   propertiesKey = null;
   anchorKey = null;
+  updateTypeToggle();
   createTree();
   updateState(info.state);
   setStatus(info.mode === "model"
@@ -407,12 +417,16 @@ function createTree() {
       }
     },
     select: () => updateSelectionInfo(),
+    render: (e) => renderFeature(e.node, e.nodeElem),
     keydown: (e) => onTreeKey(e),
     dnd: {
       effectAllowed: "copyMove",
       dropEffectDefault: "move",
       guessDropEffect: true,
-      preventVoidMoves: true,
+      // Wunderbaum judges "void" moves (next to itself, onto its parent) by tree position, which is wrong when an
+      // object's neighbours or parent are in another containment feature: dropping there changes its feature.
+      // The editor refuses drops that would change nothing (api.canDrop) instead.
+      preventVoidMoves: false,
       preventRecursion: true,
       preventLazyParents: false,
       preventForeignNodes: true,
@@ -423,6 +437,9 @@ function createTree() {
         const keys = selectedKeys();
         dragKeys = keys.includes(e.node.key) ? keys : [e.node.key];
         e.event.dataTransfer.effectAllowed = "copyMove";
+        // See app.css: makes drop positions (before/on/after) depend on the row, not the part of it under the pointer.
+        // Not during dragstart itself: Chrome cancels a drag whose source changes then.
+        setTimeout(() => { if (dragKeys.length) $("tree").classList.add("dragging-nodes"); }, 0);
         return true;
       },
       dragEnter: (e) => {
@@ -434,16 +451,30 @@ function createTree() {
       dragOver: (e) => {
         e.event.dataTransfer.dropEffect = isCopyDrag(e.event) ? "copy" : "move";
       },
-      drop: (e) => {
+      drop: async (e) => {
+        $("tree").classList.remove("dragging-nodes");
         // A drop can arrive without a region if the pointer never settled on the target
         if (!e.region || !dragKeys.length) return;
         const copy = e.suggestedDropEffect === "copy" || isCopyDrag(e.event);
         const where = e.region === "over" ? "on" : e.region;
-        const result = api.drop(e.node.key, where, copy, dragKeys);
+        const keys = dragKeys;
+        const target = e.node.key;
         dragKeys = [];
-        afterCommand(result, copy ? "Copied" : "Moved");
+        let feature = null;
+        if (where === "on") {
+          // When the target has several features that can hold the objects, ask which one
+          const features = api.dropFeatures(target, keys);
+          if (features.length > 1) {
+            feature = await chooseFeature(e.event.clientX, e.event.clientY, copy ? "Copy into" : "Move into", features);
+            if (!feature) return;
+          }
+        }
+        afterCommand(api.drop(target, where, copy, keys, feature), copy ? "Copied" : "Moved");
       },
-      dragEnd: () => { dragKeys = []; },
+      dragEnd: () => {
+        dragKeys = [];
+        $("tree").classList.remove("dragging-nodes");
+      },
     },
   });
   // Show the element named by ?element=, or else the first object, as EMF's editor does
@@ -467,9 +498,47 @@ function isCopyDrag(event) {
 }
 
 function toTreeNode(data) {
-  const node = { key: data.key, title: data.title, icon: treeIcon(data.icon), iconPath: data.icon };
+  const node = { key: data.key, title: nodeTitle(data), icon: treeIcon(data.icon), iconPath: data.icon,
+    label: data.title, emfType: data.type, name: data.name }; // "type" is Wunderbaum's own
+  if (data.feature) node.feature = data.feature;
+  if (data.type) node.tooltip = featureTooltip(data);
   if (data.lazy) node.lazy = true;
   return node;
+}
+
+/** The title shown in the tree: with or without the element's type, but always the type if it has no other label. */
+function nodeTitle(data) {
+  const type = data.emfType ?? data.type;
+  if (!type) return data.title ?? data.label;
+  if (!data.name) return type;
+  return showTypes() ? `${type} ${data.name}` : data.name;
+}
+
+/** The full label, with the type, and the containing feature. */
+function featureTooltip(data) {
+  const full = data.name ? `${data.type} ${data.name}` : data.type;
+  return data.feature ? `${full} (in ${data.feature})` : full;
+}
+
+/**
+ * Shows the containing feature after the title, if feature labels are on. Called whenever Wunderbaum renders a row.
+ * The label goes inside the title element: Wunderbaum sizes that to fill the row, so anything after it is clipped.
+ */
+function renderFeature(node, nodeElem) {
+  const titleElem = nodeElem.querySelector(":scope > .wb-title");
+  if (!titleElem) return;
+  let label = titleElem.querySelector(":scope > .wb-feature");
+  const feature = showFeatures ? node.data.feature : null;
+  if (!feature) {
+    label?.remove();
+    return;
+  }
+  if (!label) {
+    label = document.createElement("span");
+    label.className = "wb-feature";
+    titleElem.append(label);
+  }
+  label.textContent = feature;
 }
 
 function clearSelection() {
@@ -543,6 +612,7 @@ async function syncChildren(node, view) {
         if (n.key === view.active) n.setActive(true, { noEvents: true });
       });
     } else {
+      if (wasExpanded) emptiedWhileExpanded.add(node.key);
       node.expanded = false;
       node.lazy = false;
       node.children = null;
@@ -554,13 +624,22 @@ async function syncChildren(node, view) {
   for (let i = 0; i < kids.length; i++) {
     const child = node.children[i];
     const data = kids[i];
-    if (child.title !== data.title || child.data.iconPath !== data.icon) {
-      child.title = data.title;
+    if (child.data.label !== data.title || child.data.iconPath !== data.icon || child.data.feature !== data.feature) {
+      child.title = nodeTitle(data);
       child.icon = treeIcon(data.icon);
       child.data.iconPath = data.icon;
+      child.data.label = data.title;
+      child.data.emfType = data.type;
+      child.data.name = data.name;
+      child.data.feature = data.feature;
+      child.tooltip = data.type ? featureTooltip(data) : undefined;
       child.update();
     }
-    if (child.expanded) {
+    if (!child.expanded && data.lazy && emptiedWhileExpanded.delete(child.key)) {
+      // It was open when it became empty (e.g. its only child was moved away) and has children again (e.g. undo)
+      child.resetLazy();
+      await child.setExpanded(true);
+    } else if (child.expanded) {
       await syncChildren(child, view);
     } else if (child.children || !!child.lazy !== !!data.lazy) {
       // Collapsed: reload its children when it is next expanded
@@ -694,6 +773,19 @@ async function afterCommand(result, done) {
   if (done) setStatus(done);
 }
 
+function updateTypeToggle() {
+  const on = showTypes();
+  $("toggle-types").classList.toggle("on", on);
+  $("toggle-types-tip").content = on ? "Hide element types" : "Show element types";
+}
+
+function updateFeatureToggle() {
+  const button = $("toggle-features");
+  button.name = showFeatures ? "tags" : "tag";
+  button.classList.toggle("on", showFeatures);
+  $("toggle-features-tip").content = showFeatures ? "Hide containing features" : "Show containing features";
+}
+
 function updateState(state) {
   if (!state) state = api.state();
   $("undo-button").disabled = !state.canUndo;
@@ -727,12 +819,22 @@ function copy(keys = selectedKeys()) {
   }
 }
 
-function paste(keys = selectedKeys()) {
+async function paste(keys = selectedKeys(), feature = null) {
   if (keys.length !== 1) {
     error("Select one object to paste into.");
     return;
   }
-  afterCommand(api.paste(keys[0]), "Pasted");
+  if (!feature) {
+    // When the object has several features that can hold the clipboard's objects, ask which one
+    const features = api.menu(keys).pasteFeatures || [];
+    if (features.length > 1) {
+      const row = tree.findKey(keys[0])?.getColElem?.(0) || document.querySelector("#tree .wb-row.wb-active .wb-title");
+      const r = row ? row.getBoundingClientRect() : { left: 100, bottom: 100 };
+      feature = await chooseFeature(r.left + 24, r.bottom, "Paste into", features);
+      if (!feature) return;
+    }
+  }
+  afterCommand(api.paste(keys[0], feature), "Pasted");
 }
 
 function remove(keys = selectedKeys()) {
@@ -858,8 +960,24 @@ function submenu(label, iconName, items, prefix) {
   if (!items.length) {
     return `<sl-menu-item disabled><sl-icon slot="prefix" name="${iconName}"></sl-icon>${escapeHtml(label)}</sl-menu-item>`;
   }
+  // Items with a group (e.g. EAnnotations for several sources) go in a nested submenu, at the first one's place
+  const html = [];
+  const groups = new Map();
+  for (const a of items) {
+    const item = menuItem(prefix + a.index, a.label, { icon: a.icon });
+    if (!a.group) {
+      html.push(item);
+    } else if (groups.has(a.group)) {
+      groups.get(a.group).items.push(item);
+    } else {
+      const group = { icon: a.icon, items: [item] };
+      groups.set(a.group, group);
+      html.push(() => `<sl-menu-item><span slot="prefix">${iconHtml(group.icon)}</span>${escapeHtml(a.group)}
+        <sl-menu slot="submenu">${group.items.join("")}</sl-menu></sl-menu-item>`);
+    }
+  }
   return `<sl-menu-item><sl-icon slot="prefix" name="${iconName}"></sl-icon>${escapeHtml(label)}
-    <sl-menu slot="submenu">${items.map((a) => menuItem(prefix + a.index, a.label, { icon: a.icon })).join("")}</sl-menu>
+    <sl-menu slot="submenu">${html.map((h) => (typeof h === "function" ? h() : h)).join("")}</sl-menu>
   </sl-menu-item>`;
 }
 
@@ -878,17 +996,16 @@ function openContextMenu(x, y) {
     <sl-divider></sl-divider>
     ${menuItem("cut", "Cut", { disabled: !menu.canCut, iconName: "scissors", shortcutText: MOD + "X" })}
     ${menuItem("copy", "Copy", { disabled: !menu.canCopy, iconName: "copy", shortcutText: MOD + "C" })}
-    ${menuItem("paste", "Paste", { disabled: !menu.canPaste, iconName: "clipboard", shortcutText: MOD + "V" })}
+    ${(menu.pasteFeatures || []).length > 1
+      ? `<sl-menu-item><sl-icon slot="prefix" name="clipboard"></sl-icon>Paste Into
+          <sl-menu slot="submenu">${menu.pasteFeatures.map((f) => menuItem("paste:" + f.name, f.label)).join("")}</sl-menu></sl-menu-item>`
+      : menuItem("paste", "Paste", { disabled: !menu.canPaste, iconName: "clipboard", shortcutText: MOD + "V" })}
     <sl-divider></sl-divider>
     ${menuItem("delete", "Delete", { disabled: !menu.canDelete, iconName: "trash3", shortcutText: isMac ? "⌫" : "Del" })}
     <sl-divider></sl-divider>
     ${menuItem("link", "Copy Link", { disabled: !link, iconName: "link-45deg" })}
   </sl-menu>`;
-  container.hidden = false;
-  // Keep the menu on screen
-  const rect = container.getBoundingClientRect();
-  container.style.left = Math.max(4, Math.min(x, window.innerWidth - rect.width - 8)) + "px";
-  container.style.top = Math.max(4, Math.min(y, window.innerHeight - rect.height - 8)) + "px";
+  showMenuAt(container, x, y);
   const slMenu = container.querySelector("sl-menu");
   slMenu.addEventListener("sl-select", (e) => {
     const value = e.detail.item.value;
@@ -899,15 +1016,61 @@ function openContextMenu(x, y) {
   customElements.whenDefined("sl-menu").then(() => slMenu.focus?.());
 }
 
+/** Shows the menu container at (x, y), kept on screen. */
+function showMenuAt(container, x, y) {
+  container.hidden = false;
+  // Its size is only known once Shoelace has rendered the items, so place it again then
+  const place = () => {
+    const rect = container.getBoundingClientRect();
+    container.style.left = Math.max(4, Math.min(x, window.innerWidth - rect.width - 8)) + "px";
+    container.style.top = Math.max(4, Math.min(y, window.innerHeight - rect.height - 8)) + "px";
+  };
+  container.style.left = x + "px";
+  container.style.top = y + "px";
+  place();
+  Promise.all(["sl-menu", "sl-menu-item", "sl-menu-label", "sl-divider"].map((t) => customElements.whenDefined(t)))
+    .then(() => Promise.all([...container.querySelectorAll("sl-menu-item")].map((i) => i.updateComplete)))
+    .then(() => requestAnimationFrame(() => { if (!container.hidden) place(); }));
+}
+
+let featureChoice = null; // resolves the pending chooseFeature() promise
+
+/** Asks which of the features ([{name, label}]) to use, with a menu at (x, y). Resolves to its name, or null if dismissed. */
+function chooseFeature(x, y, title, features) {
+  closeContextMenu();
+  const container = $("context-menu");
+  container.innerHTML = `<sl-menu><sl-menu-label>${escapeHtml(title)}</sl-menu-label>
+    ${features.map((f) => menuItem("feature:" + f.name, f.label, { iconName: "tag" })).join("")}</sl-menu>`;
+  showMenuAt(container, x, y);
+  return new Promise((resolve) => {
+    featureChoice = resolve;
+    const slMenu = container.querySelector("sl-menu");
+    slMenu.addEventListener("sl-select", (e) => {
+      const value = e.detail.item.value;
+      featureChoice = null;
+      closeContextMenu();
+      resolve(value.substring("feature:".length));
+    });
+    customElements.whenDefined("sl-menu").then(() => slMenu.focus?.());
+  });
+}
+
 function closeContextMenu() {
   const container = $("context-menu");
   container.hidden = true;
   container.innerHTML = "";
+  if (featureChoice) {
+    const resolve = featureChoice;
+    featureChoice = null;
+    resolve(null);
+  }
 }
 
 function runMenuAction(value, keys) {
   if (value.startsWith("child:")) {
     afterCommand(api.createChild(Number(value.substring(6)), false), "Created a child");
+  } else if (value.startsWith("paste:")) {
+    paste(keys, value.substring(6));
   } else if (value.startsWith("sibling:")) {
     afterCommand(api.createChild(Number(value.substring(8)), true), "Created a sibling");
   } else {
@@ -1196,6 +1359,18 @@ function setupToolbar() {
   });
   $("expand-all").addEventListener("click", () => tree && tree.expandAll(true, { depth: 6, loadLazy: true }));
   $("collapse-all").addEventListener("click", () => tree && tree.expandAll(false));
+  $("toggle-features").addEventListener("click", () => {
+    showFeatures = !showFeatures;
+    localStorage.setItem("emf-editor-show-features", String(showFeatures));
+    updateFeatureToggle();
+    tree?.visit((n) => { n.update(); });
+  });
+  updateFeatureToggle();
+  $("toggle-types").addEventListener("click", () => {
+    localStorage.setItem(typesKey(), String(!showTypes()));
+    updateTypeToggle();
+    tree?.visit((n) => { if (n.data.emfType) n.setTitle(nodeTitle(n.data)); });
+  });
   $("property-filter").addEventListener("sl-input", () => showProperties(propertiesKey));
   $("problems-close").addEventListener("click", () => $("problems-dialog").hide());
   $("save-cancel").addEventListener("click", () => $("save-dialog").hide());
@@ -1228,5 +1403,5 @@ window.addEventListener("beforeunload", (e) => {
 
 // Start once the Shoelace components used by script are defined
 Promise.all(["sl-dialog", "sl-button", "sl-split-panel", "sl-tooltip", "sl-select", "sl-option", "sl-input",
-  "sl-textarea", "sl-checkbox", "sl-menu", "sl-menu-item", "sl-divider", "sl-alert", "sl-icon-button"]
+  "sl-textarea", "sl-checkbox", "sl-menu", "sl-menu-item", "sl-menu-label", "sl-divider", "sl-alert", "sl-icon-button"]
   .map((tag) => customElements.whenDefined(tag))).then(start);

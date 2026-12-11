@@ -119,8 +119,13 @@ public class Main {
     }
 
     @JSExport
-    public static String emfPaste(String key) {
-        return guard(() -> session.paste(key));
+    public static String emfPaste(String key, String feature) {
+        return guard(() -> session.paste(key, feature));
+    }
+
+    @JSExport
+    public static String emfDropFeatures(String target, String keys) {
+        return guard(() -> session.dropFeatures(target, Json.parseStringArray(keys)));
     }
 
     @JSExport
@@ -143,8 +148,8 @@ public class Main {
     }
 
     @JSExport
-    public static String emfDrop(String target, String where, boolean copy, String keys) {
-        return guard(() -> session.drop(target, where, copy, Json.parseStringArray(keys)));
+    public static String emfDrop(String target, String where, boolean copy, String keys, String feature) {
+        return guard(() -> session.drop(target, where, copy, Json.parseStringArray(keys), feature));
     }
 
     @JSExport

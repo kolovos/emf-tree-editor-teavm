@@ -1,0 +1,10 @@
+package kitchensink;
+
+class Model {
+    val Element[*] firstElements;
+    val Element[*] secondElements;
+}
+
+class Element {
+    attr String name;
+}

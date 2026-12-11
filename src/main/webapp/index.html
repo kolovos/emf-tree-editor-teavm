@@ -104,6 +104,8 @@
         <div class="pane-header">
           <span class="pane-title"><sl-icon name="diagram-3"></sl-icon> Tree</span>
           <span class="pane-actions">
+            <sl-tooltip id="toggle-types-tip" content="Hide element types"><sl-icon-button name="type" label="Show element types" id="toggle-types"></sl-icon-button></sl-tooltip>
+            <sl-tooltip id="toggle-features-tip" content="Hide containing features"><sl-icon-button name="tags" label="Show containing features" id="toggle-features"></sl-icon-button></sl-tooltip>
             <sl-tooltip content="Expand all"><sl-icon-button name="arrows-expand" label="Expand all" id="expand-all"></sl-icon-button></sl-tooltip>
             <sl-tooltip content="Collapse all"><sl-icon-button name="arrows-collapse" label="Collapse all" id="collapse-all"></sl-icon-button></sl-tooltip>
           </span>
@@ -174,7 +176,7 @@
   <!-- Components that the script creates later: here so that Shoelace's autoloader defines them at startup -->
   <div hidden>
     <sl-select><sl-option></sl-option></sl-select><sl-input></sl-input><sl-textarea></sl-textarea>
-    <sl-checkbox></sl-checkbox><sl-menu><sl-menu-item></sl-menu-item></sl-menu><sl-divider></sl-divider>
+    <sl-checkbox></sl-checkbox><sl-menu><sl-menu-label></sl-menu-label><sl-menu-item></sl-menu-item></sl-menu><sl-divider></sl-divider>
     <sl-alert></sl-alert><sl-icon-button></sl-icon-button>
   </div>
 

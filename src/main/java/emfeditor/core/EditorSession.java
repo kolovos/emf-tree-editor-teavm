@@ -14,7 +14,9 @@ import java.util.Set;
 import org.eclipse.emf.common.command.BasicCommandStack;
 import org.eclipse.emf.common.command.Command;
 import org.eclipse.emf.common.command.CommandStack;
+import org.eclipse.emf.common.command.UnexecutableCommand;
 import org.eclipse.emf.common.util.Enumerator;
+import org.eclipse.emf.ecore.EAnnotation;
 import org.eclipse.emf.ecore.EAttribute;
 import org.eclipse.emf.ecore.EClass;
 import org.eclipse.emf.ecore.EClassifier;
@@ -22,18 +24,21 @@ import org.eclipse.emf.ecore.EDataType;
 import org.eclipse.emf.ecore.EEnum;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EPackage;
+import org.eclipse.emf.ecore.EReference;
 import org.eclipse.emf.ecore.EStructuralFeature;
 import org.eclipse.emf.ecore.EcorePackage;
 import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.resource.ResourceSet;
 import org.eclipse.emf.ecore.util.EcoreUtil;
 import org.eclipse.emf.edit.command.AddCommand;
+import org.eclipse.emf.edit.command.RemoveCommand;
+import org.eclipse.emf.edit.command.MoveCommand;
 import org.eclipse.emf.edit.command.CommandActionDelegate;
+import org.eclipse.emf.edit.command.CommandParameter;
 import org.eclipse.emf.edit.command.CopyToClipboardCommand;
 import org.eclipse.emf.edit.command.CreateChildCommand;
 import org.eclipse.emf.edit.command.CutToClipboardCommand;
 import org.eclipse.emf.edit.command.DeleteCommand;
-import org.eclipse.emf.edit.command.DragAndDropCommand;
 import org.eclipse.emf.edit.command.DragAndDropFeedback;
 import org.eclipse.emf.edit.command.PasteFromClipboardCommand;
 import org.eclipse.emf.edit.domain.AdapterFactoryEditingDomain;
@@ -44,6 +49,7 @@ import org.eclipse.emf.edit.provider.IItemLabelProvider;
 import org.eclipse.emf.edit.provider.IItemPropertyDescriptor;
 import org.eclipse.emf.edit.provider.IItemPropertySource;
 import org.eclipse.emf.edit.provider.ITreeItemContentProvider;
+import org.eclipse.emf.edit.provider.ReflectiveItemProvider;
 import org.eclipse.emf.edit.provider.ReflectiveItemProviderAdapterFactory;
 import org.eclipse.emf.edit.provider.resource.ResourceItemProviderAdapterFactory;
 import org.eclipse.emf.ecore.provider.EcoreItemProviderAdapterFactory;
@@ -108,6 +114,7 @@ public class EditorSession {
         Resource metamodel = ModelLoader.loadMetamodel(context.resourceSet, metamodelName, metamodelText);
         List<String> warnings = new ArrayList<>(ModelLoader.warnings(metamodel));
         if (modelText == null) {
+            context.domain.packagesOnly = true;
             return new EditorSession(Mode.METAMODEL, context.adapterFactory, context.domain, metamodel, metamodel,
                     metamodelName, warnings);
         }
@@ -121,6 +128,7 @@ public class EditorSession {
     public static EditorSession newMetamodel() {
         Context context = new Context();
         Resource metamodel = ModelLoader.newMetamodel(context.resourceSet, NEW_METAMODEL);
+        context.domain.packagesOnly = true;
         return new EditorSession(Mode.METAMODEL, context.adapterFactory, context.domain, metamodel, metamodel,
                 NEW_METAMODEL, new ArrayList<>());
     }
@@ -142,18 +150,62 @@ public class EditorSession {
     public static final String NEW_METAMODEL = "metamodel.ecore";
     public static final String NEW_MODEL = "model.xmi";
 
+    /**
+     * EMF's editing domain, able to remove, add and move top-level objects. EMF builds those commands through the
+     * item provider of the objects' parent, which for top-level objects is the resource, and the resource's item
+     * provider cannot: so cutting, deleting or dragging a top-level object, or pasting or dropping onto the
+     * resource, would not work. Here such commands act on the resource's contents directly.
+     */
+    static final class Domain extends AdapterFactoryEditingDomain {
+        /** When editing a metamodel: only packages may be at the top level. */
+        boolean packagesOnly;
+
+        Domain(ComposedAdapterFactory adapterFactory, Map<Resource, Boolean> readOnly) {
+            super(adapterFactory, new BasicCommandStack(), readOnly);
+        }
+
+        @Override
+        public Command createCommand(Class<? extends Command> commandClass, CommandParameter parameter) {
+            if (!(parameter.getOwner() instanceof Resource)
+                    || commandClass != RemoveCommand.class && commandClass != AddCommand.class
+                    && commandClass != MoveCommand.class) {
+                return super.createCommand(commandClass, parameter);
+            }
+            Resource resource = (Resource) parameter.getOwner();
+            if (isReadOnly(resource)) {
+                return UnexecutableCommand.INSTANCE;
+            }
+            if (commandClass == RemoveCommand.class) {
+                return new RemoveCommand(this, resource.getContents(), parameter.getCollection());
+            }
+            if (commandClass == MoveCommand.class) {
+                return new MoveCommand(this, resource.getContents(), parameter.getValue(), parameter.getIndex());
+            }
+            Collection<?> objects = parameter.getCollection();
+            if (objects == null || objects.isEmpty()) {
+                return UnexecutableCommand.INSTANCE;
+            }
+            for (Object o : objects) {
+                if (!(o instanceof EObject) || packagesOnly && !(o instanceof EPackage)) {
+                    return UnexecutableCommand.INSTANCE;
+                }
+            }
+            return new AddCommand(this, resource.getContents(), objects, parameter.getIndex());
+        }
+    }
+
     /** The editing infrastructure shared by every way of opening a session. */
     private static final class Context {
         final ComposedAdapterFactory adapterFactory = new ComposedAdapterFactory();
         final Map<Resource, Boolean> readOnly = new HashMap<>();
-        final AdapterFactoryEditingDomain domain;
+        final Domain domain;
         final ResourceSet resourceSet;
 
         Context() {
             adapterFactory.addAdapterFactory(new ResourceItemProviderAdapterFactory());
             adapterFactory.addAdapterFactory(new EcoreItemProviderAdapterFactory());
             adapterFactory.addAdapterFactory(new ReflectiveItemProviderAdapterFactory());
-            domain = new AdapterFactoryEditingDomain(adapterFactory, new BasicCommandStack(), readOnly);
+            domain = new Domain(adapterFactory, readOnly);
             resourceSet = domain.getResourceSet();
             ModelLoader.configure(resourceSet);
             resourceSet.getPackageRegistry().put(EcorePackage.eNS_URI, EcorePackage.eINSTANCE);
@@ -219,16 +271,53 @@ public class EditorSession {
 
     /** A node: {key, title, icon, lazy (whether it has children)}. */
     private void node(Json json, Object object) {
+        String title = text(object);
         json.beginObject()
             .prop("key", ids.key(object))
-            .prop("title", text(object))
+            .prop("title", title)
             .prop("icon", image(delegator.getImage(object)));
+        // The type and the rest of the label separately, so the page can show or hide the type. EMF's reflective
+        // labels are "<type> <label>" (e.g. "Element a", or just "Element" with no label); Ecore's leave it out.
+        String type = object instanceof EObject ? typeText(((EObject) object).eClass()) : null;
+        if (type != null) {
+            String name = title.equals(type) ? "" : title.startsWith(type + " ") ? title.substring(type.length() + 1) : title;
+            json.prop("type", type).prop("name", name);
+        }
+        EStructuralFeature containing = object instanceof EObject ? ((EObject) object).eContainingFeature() : null;
+        if (containing != null) {
+            json.prop("feature", featureText(containing));
+        }
         ITreeItemContentProvider provider = (ITreeItemContentProvider) adapterFactory.adapt(object,
                 ITreeItemContentProvider.class);
         if (provider != null && provider.hasChildren(object)) {
             json.prop("lazy", true);
         }
         json.endObject();
+    }
+
+    private static final ReflectiveItemProvider FORMATTER = new ReflectiveItemProvider(null);
+
+    /** The type's name as EMF's reflective editor shows it, e.g. "Element", "EClass", "EData Type". */
+    private static String typeText(EClass eClass) {
+        String name = eClass.getName() == null ? "" : eClass.getName();
+        return FORMATTER.format(name.isEmpty() ? name : name.substring(0, 1).toUpperCase() + name.substring(1), ' ');
+    }
+
+    /**
+     * A feature's name as EMF.Edit shows it: Ecore's own strings for Ecore's features (e.g. "EStructural Features"),
+     * otherwise the reflective editor's formatting of the name (e.g. "First Elements" for firstElements).
+     */
+    private static String featureText(EStructuralFeature feature) {
+        if (feature.getEContainingClass() != null && feature.getEContainingClass().getEPackage() == EcorePackage.eINSTANCE) {
+            try {
+                return org.eclipse.emf.ecore.provider.EcoreEditPlugin.INSTANCE.getString(
+                        "_UI_" + feature.getEContainingClass().getName() + "_" + feature.getName() + "_feature");
+            } catch (java.util.MissingResourceException e) {
+                // Fall back to formatting the name
+            }
+        }
+        String name = feature.getName() == null ? "" : feature.getName();
+        return FORMATTER.format(name.isEmpty() ? name : name.substring(0, 1).toUpperCase() + name.substring(1), ' ');
     }
 
     private String text(Object object) {
@@ -389,9 +478,13 @@ public class EditorSession {
         boolean editable = !selection.isEmpty() && !selection.contains(resource);
         json.prop("canCut", editable && CutToClipboardCommand.create(domain, selection).canExecute());
         json.prop("canCopy", editable && CopyToClipboardCommand.create(domain, selection).canExecute());
-        json.prop("canPaste", selection.size() == 1 && domain.getClipboard() != null
+        boolean canPaste = selection.size() == 1 && domain.getClipboard() != null
                 && !domain.getClipboard().isEmpty()
-                && PasteFromClipboardCommand.create(domain, selection.get(0), null).canExecute());
+                && PasteFromClipboardCommand.create(domain, selection.get(0), null).canExecute();
+        json.prop("canPaste", canPaste);
+        // Where the clipboard's objects can go, when there is a choice
+        featureNames(json, "pasteFeatures", canPaste
+                ? containmentFeatures(selection.get(0), domain.getClipboard()) : new ArrayList<>());
         json.prop("canDelete", editable && DeleteCommand.create(domain, selection).canExecute());
         json.key("state");
         state(json);
@@ -400,6 +493,8 @@ public class EditorSession {
 
     private void addChildActions(Json json, Object owner, Collection<?> descriptors, List<Object> selection,
             List<Object> store) {
+        List<String[]> actions = new ArrayList<>(); // {index, label, icon, annotation source or null}
+        int annotations = 0;
         for (Object descriptor : descriptors) {
             Command command = CreateChildCommand.create(domain, owner, descriptor, selection);
             if (!command.canExecute()) {
@@ -410,12 +505,38 @@ public class EditorSession {
             String label = command instanceof CommandActionDelegate
                     ? ((CommandActionDelegate) command).getText() : command.getLabel();
             Object icon = command instanceof CommandActionDelegate ? ((CommandActionDelegate) command).getImage() : null;
-            json.beginObject()
-                .prop("index", store.size() - 1)
-                .prop("label", label)
-                .prop("icon", image(icon))
-                .endObject();
+            Object value = descriptor instanceof CommandParameter ? ((CommandParameter) descriptor).getValue() : null;
+            boolean annotation = value instanceof EAnnotation;
+            if (annotation) {
+                annotations++;
+            }
+            actions.add(new String[] { String.valueOf(store.size() - 1), label, image(icon),
+                    annotation ? String.valueOf(((EAnnotation) value).getSource()) : null });
             command.dispose();
+        }
+        // EMF's Ecore item providers offer an EAnnotation for each annotation source in use (e.g. GenModel's)
+        // as well as one with no source, all labelled "EAnnotation". Like EMF's Ecore editor, group them in a
+        // submenu (group) and add the source to their labels.
+        String group = null;
+        for (String[] action : actions) {
+            if (action[3] != null && annotations > 1) {
+                if (group == null) {
+                    group = action[1];
+                }
+                if (!"null".equals(action[3])) {
+                    action[1] = group + " - " + action[3];
+                }
+            }
+        }
+        for (String[] action : actions) {
+            json.beginObject()
+                .prop("index", Integer.parseInt(action[0]))
+                .prop("label", action[1])
+                .prop("icon", action[2]);
+            if (action[3] != null && annotations > 1) {
+                json.prop("group", group);
+            }
+            json.endObject();
         }
     }
 
@@ -480,8 +601,60 @@ public class EditorSession {
         return execute(CopyToClipboardCommand.create(domain, objects(keys)));
     }
 
-    public String paste(String key) {
-        return execute(PasteFromClipboardCommand.create(domain, ids.get(key), null));
+    /** Pastes into the object: into the named feature of it, or if that is null, the first that accepts the objects. */
+    public String paste(String key, String featureName) {
+        Object owner = ids.get(key);
+        return execute(PasteFromClipboardCommand.create(domain, owner, feature(owner, featureName)));
+    }
+
+    /**
+     * The features of the owner that could each hold all the objects as its children, i.e. where a drop onto it or
+     * a paste into it could put them. When there are several, the page asks which one.
+     */
+    private List<EReference> containmentFeatures(Object owner, Collection<?> objects) {
+        List<EReference> result = new ArrayList<>();
+        if (!(owner instanceof EObject) || objects == null || objects.isEmpty()) {
+            return result;
+        }
+        for (EReference reference : ((EObject) owner).eClass().getEAllContainments()) {
+            if (!reference.isMany() || !reference.isChangeable() || reference.isDerived()) {
+                continue;
+            }
+            boolean fits = true;
+            for (Object o : objects) {
+                fits &= reference.getEReferenceType().isInstance(o);
+            }
+            if (!fits) {
+                continue;
+            }
+            Command add = AddCommand.create(domain, owner, reference, objects);
+            if (add.canExecute()) {
+                result.add(reference);
+            }
+            add.dispose();
+        }
+        return result;
+    }
+
+    private static Object feature(Object owner, String name) {
+        return name == null || name.isEmpty() || !(owner instanceof EObject)
+                ? null : ((EObject) owner).eClass().getEStructuralFeature(name);
+    }
+
+    /** The features as [{name, label}]: name identifies the feature, label is how EMF.Edit shows it. */
+    private static void featureNames(Json json, String key, List<EReference> features) {
+        json.key(key).beginArray();
+        for (EReference feature : features) {
+            json.beginObject().prop("name", feature.getName()).prop("label", featureText(feature)).endObject();
+        }
+        json.endArray();
+    }
+
+    /** The features of the target that the objects could be dropped into: {features: [{name, label}]}. */
+    public String dropFeatures(String targetKey, List<String> keys) {
+        Json json = new Json().beginObject();
+        featureNames(json, "features", containmentFeatures(ids.get(targetKey), objects(keys)));
+        return json.endObject().toString();
     }
 
     public String undo() {
@@ -503,29 +676,52 @@ public class EditorSession {
         return result(stack.getMostRecentCommand().getAffectedObjects());
     }
 
-    /** Drag-and-drop locations: before, on, or after the target. */
-    private static float location(String where) {
-        switch (where == null ? "on" : where) {
-            case "before": return 0.1f;
-            case "after": return 0.9f;
-            default: return 0.5f;
-        }
-    }
-
-    private Command dragAndDrop(String targetKey, String where, boolean copy, List<String> keys) {
+    /** The command for dropping the objects before, on or after the target; on it, into the named feature if given. */
+    private Command dragAndDrop(String targetKey, String where, boolean copy, List<String> keys, String featureName) {
         Object target = ids.get(targetKey);
         List<Object> dragged = objects(keys);
         if (target == null || dragged.isEmpty()) {
             return null;
         }
+        String place = where == null ? "on" : where;
+        if (!"on".equals(place)) {
+            // Only packages at the top level of a metamodel
+            if (mode == Mode.METAMODEL && target instanceof EObject && ((EObject) target).eContainer() == null) {
+                for (Object o : dragged) {
+                    if (!(o instanceof EPackage)) {
+                        return UnexecutableCommand.INSTANCE;
+                    }
+                }
+            }
+            return InsertDrop.create(domain, target, "after".equals(place), copy, dragged);
+        }
+        // Only the operation asked for: EMF would otherwise fall back to another, e.g. copy when a move is impossible
         int operation = copy ? DragAndDropFeedback.DROP_COPY : DragAndDropFeedback.DROP_MOVE;
-        return DragAndDropCommand.create(domain, target, location(where),
-                DragAndDropFeedback.DROP_MOVE | DragAndDropFeedback.DROP_COPY, operation, dragged);
+        Object feature = null;
+        if (target instanceof EObject) {
+            // Into the chosen feature, or the only one that can hold the objects (the page asks if there are several)
+            feature = feature(target, featureName);
+            if (feature == null) {
+                List<EReference> features = containmentFeatures(target, dragged);
+                if (features.isEmpty()) {
+                    return UnexecutableCommand.INSTANCE;
+                }
+                feature = features.get(0);
+            }
+        } else if (target == resource && mode == Mode.METAMODEL) {
+            // Only packages at the top level of a metamodel
+            for (Object o : dragged) {
+                if (!(o instanceof EPackage)) {
+                    return UnexecutableCommand.INSTANCE;
+                }
+            }
+        }
+        return new FeatureDropCommand(domain, target, feature, operation, dragged);
     }
 
     /** Whether the objects can be dropped there. */
     public boolean canDrop(String targetKey, String where, boolean copy, List<String> keys) {
-        Command command = dragAndDrop(targetKey, where, copy, keys);
+        Command command = dragAndDrop(targetKey, where, copy, keys, null);
         boolean result = command != null && command.canExecute();
         if (command != null) {
             command.dispose();
@@ -533,8 +729,9 @@ public class EditorSession {
         return result;
     }
 
-    public String drop(String targetKey, String where, boolean copy, List<String> keys) {
-        Command command = dragAndDrop(targetKey, where, copy, keys);
+    /** Drops the objects before, on or after the target; on it, into the named feature if one is given. */
+    public String drop(String targetKey, String where, boolean copy, List<String> keys, String featureName) {
+        Command command = dragAndDrop(targetKey, where, copy, keys, featureName);
         return command == null ? error("Nothing to drop.") : execute(command);
     }
 

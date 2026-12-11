@@ -19,6 +19,7 @@ import java.util.regex.Pattern;
 import org.eclipse.emf.ecore.EAttribute;
 import org.eclipse.emf.ecore.EClass;
 import org.eclipse.emf.ecore.EObject;
+import org.eclipse.emf.ecore.EReference;
 import org.eclipse.emf.ecore.EPackage;
 import org.eclipse.emf.ecore.EStructuralFeature;
 import org.junit.jupiter.api.Test;
@@ -175,6 +176,222 @@ class EditorSessionTest {
     }
 
     @Test
+    void groupsAnnotationChildrenBySource() throws Exception {
+        String emfatic = "@namespace(uri=\"http://example.org/a\", prefix=\"a\")\npackage a;\n"
+                + "@GenModel(documentation=\"A thing\")\nclass Thing { attr String name; }\n";
+        EditorSession session = EditorSession.open("a.emf", emfatic, null, null);
+        EPackage pkg = (EPackage) root(session);
+        String menu = session.menu(Collections.singletonList(session.key(pkg.getEClassifier("Thing"))));
+        String gen = "http://www.eclipse.org/emf/2002/GenModel";
+        assertTrue(menu.contains("\"label\":\"EAnnotation\",") && menu.contains("\"group\":\"EAnnotation\""), menu);
+        assertTrue(menu.contains("\"label\":\"EAnnotation - " + gen + "\""), menu);
+
+        // Creating the GenModel one presets its source
+        session.createChild(action(menu, "newChild", "EAnnotation - " + gen), false);
+        EClass thing = (EClass) pkg.getEClassifier("Thing");
+        assertEquals(gen, thing.getEAnnotations().get(thing.getEAnnotations().size() - 1).getSource());
+
+        // With a single annotation source there is nothing to group
+        menu = session.menu(Collections.singletonList(session.key(session.getResource())));
+        EditorSession plain = library();
+        String plainMenu = plain.menu(Collections.singletonList(plain.key(root(plain))));
+        assertFalse(plainMenu.contains("\"group\""), plainMenu);
+    }
+
+    @Test
+    void dropsAndPastesIntoAChosenFeature() throws Exception {
+        String emfatic = new String(java.nio.file.Files.readAllBytes(
+                java.nio.file.Paths.get("src/main/webapp/examples/kitchensink.emf")), "UTF-8");
+        EditorSession session = EditorSession.newModel("kitchensink.emf", emfatic);
+        // Two Models, each with an Element in firstElements
+        String menu = session.menu(Collections.singletonList(session.key(session.getResource())));
+        session.createChild(action(menu, "newChild", "Model"), false);
+        session.createChild(action(menu, "newChild", "Model"), false);
+        EObject a = session.getResource().getContents().get(0);
+        EObject b = session.getResource().getContents().get(1);
+        EReference first = (EReference) a.eClass().getEStructuralFeature("firstElements");
+        EReference second = (EReference) a.eClass().getEStructuralFeature("secondElements");
+        menu = session.menu(Collections.singletonList(session.key(a)));
+        session.createChild(action(menu, "newChild", "First Elements Element"), false);
+        EObject element = ((List<?>) a.eGet(first)).isEmpty() ? null : (EObject) ((List<?>) a.eGet(first)).get(0);
+        assertNotNull(element);
+
+        // The tree says which feature holds each element
+        String children = session.children(session.key(a));
+        assertTrue(children.contains("\"feature\":\"First Elements\""), children);
+        // ... and its type and label separately; an element with no name has only a type
+        assertTrue(children.contains("\"type\":\"Element\",\"name\":\"\""), children);
+
+        // Either feature of the other Model can take it
+        List<String> keys = Collections.singletonList(session.key(element));
+        String features = session.dropFeatures(session.key(b), keys);
+        assertEquals("{\"features\":[{\"name\":\"firstElements\",\"label\":\"First Elements\"},"
+                + "{\"name\":\"secondElements\",\"label\":\"Second Elements\"}]}", features);
+
+        // Move it into b's secondElements, then undo
+        String result = session.drop(session.key(b), "on", false, keys, "secondElements");
+        assertTrue(result.contains("\"ok\":true"), result);
+        assertEquals(Collections.singletonList(element), b.eGet(second));
+        assertTrue(((List<?>) a.eGet(first)).isEmpty());
+        session.undo();
+        assertEquals(Collections.singletonList(element), a.eGet(first));
+        assertTrue(((List<?>) b.eGet(second)).isEmpty());
+
+        // Copy it into b's secondElements
+        session.drop(session.key(b), "on", true, keys, "secondElements");
+        assertEquals(1, ((List<?>) b.eGet(second)).size());
+        assertEquals(1, ((List<?>) a.eGet(first)).size());
+
+        // Paste offers both features, and pastes into the chosen one
+        session.copy(keys);
+        menu = session.menu(Collections.singletonList(session.key(b)));
+        assertTrue(menu.contains("\"pasteFeatures\":[{\"name\":\"firstElements\",\"label\":\"First Elements\"}"), menu);
+        session.paste(session.key(b), "firstElements");
+        assertEquals(1, ((List<?>) b.eGet(first)).size());
+    }
+
+    /** A kitchensink Model with E1, E2 in secondElements and F1 in firstElements. */
+    private static EObject[] kitchensink(EditorSession[] out) throws Exception {
+        String emfatic = new String(java.nio.file.Files.readAllBytes(
+                java.nio.file.Paths.get("src/main/webapp/examples/kitchensink.emf")), "UTF-8");
+        EditorSession session = EditorSession.newModel("kitchensink.emf", emfatic);
+        out[0] = session;
+        String menu = session.menu(Collections.singletonList(session.key(session.getResource())));
+        session.createChild(action(menu, "newChild", "Model"), false);
+        EObject model = session.getResource().getContents().get(0);
+        String[] kinds = { "Second Elements Element", "Second Elements Element", "First Elements Element" };
+        String[] names = { "E1", "E2", "F1" };
+        EObject[] result = new EObject[4];
+        result[0] = model;
+        for (int i = 0; i < 3; i++) {
+            menu = session.menu(Collections.singletonList(session.key(model)));
+            session.createChild(action(menu, "newChild", kinds[i]), false);
+            @SuppressWarnings("unchecked")
+            List<EObject> list = (List<EObject>) model.eGet(model.eClass().getEStructuralFeature(
+                    kinds[i].startsWith("First") ? "firstElements" : "secondElements"));
+            EObject created = list.get(list.size() - 1);
+            created.eSet(created.eClass().getEStructuralFeature("name"), names[i]);
+            result[i + 1] = created;
+        }
+        return result;
+    }
+
+    private static String names(EObject model, String feature) {
+        StringBuilder result = new StringBuilder();
+        for (Object o : (List<?>) model.eGet(model.eClass().getEStructuralFeature(feature))) {
+            EObject e = (EObject) o;
+            result.append(result.length() == 0 ? "" : ",").append(e.eGet(e.eClass().getEStructuralFeature("name")));
+        }
+        return result.toString();
+    }
+
+    @Test
+    void reordersAndMovesBetweenFeaturesByDroppingBeforeOrAfter() throws Exception {
+        EditorSession[] out = new EditorSession[1];
+        EObject[] objects = kitchensink(out);
+        EditorSession session = out[0];
+        EObject model = objects[0], e1 = objects[1], e2 = objects[2], f1 = objects[3];
+        assertEquals("F1", names(model, "firstElements"));
+        assertEquals("E1,E2", names(model, "secondElements"));
+
+        // E2 above E1: a reorder within secondElements, not a copy into firstElements
+        session.drop(session.key(e1), "before", false, Collections.singletonList(session.key(e2)), null);
+        assertEquals("F1", names(model, "firstElements"));
+        assertEquals("E2,E1", names(model, "secondElements"));
+        session.undo();
+        assertEquals("E1,E2", names(model, "secondElements"));
+
+        // E1 after E2, within the same feature
+        session.drop(session.key(e2), "after", false, Collections.singletonList(session.key(e1)), null);
+        assertEquals("E2,E1", names(model, "secondElements"));
+        session.undo();
+
+        // E2 above F1: moves into firstElements
+        session.drop(session.key(f1), "before", false, Collections.singletonList(session.key(e2)), null);
+        assertEquals("E2,F1", names(model, "firstElements"));
+        assertEquals("E1", names(model, "secondElements"));
+        session.undo();
+        assertEquals("F1", names(model, "firstElements"));
+        assertEquals("E1,E2", names(model, "secondElements"));
+
+        // F1 after E1: moves into secondElements, between E1 and E2
+        session.drop(session.key(e1), "after", false, Collections.singletonList(session.key(f1)), null);
+        assertEquals("", names(model, "firstElements"));
+        assertEquals("E1,F1,E2", names(model, "secondElements"));
+        session.undo();
+
+        // Both E1 and E2 above F1, keeping their order
+        session.drop(session.key(f1), "before", false, Arrays.asList(session.key(e1), session.key(e2)), null);
+        assertEquals("E1,E2,F1", names(model, "firstElements"));
+        assertEquals("", names(model, "secondElements"));
+        session.undo();
+
+        // A copy of E1 above F1
+        session.drop(session.key(f1), "before", true, Collections.singletonList(session.key(e1)), null);
+        assertEquals("E1,F1", names(model, "firstElements"));
+        assertEquals("E1,E2", names(model, "secondElements"));
+        session.undo();
+        assertEquals("F1", names(model, "firstElements"));
+
+        // Impossible moves are refused rather than turned into copies
+        assertFalse(session.canDrop(session.key(e1), "before", false, Collections.singletonList(session.key(e1))));
+        assertFalse(session.canDrop(session.key(e1), "after", false, Collections.singletonList(session.key(model))));
+        assertFalse(session.canDrop(session.key(e1), "on", false, Collections.singletonList(session.key(e2))));
+    }
+
+    @Test
+    void movesTopLevelObjectsInAndOut() throws Exception {
+        EditorSession[] out = new EditorSession[1];
+        EObject[] objects = kitchensink(out);
+        EditorSession session = out[0];
+        EObject model = objects[0], e1 = objects[1];
+        // A top-level Element next to the Model
+        String menu = session.menu(Collections.singletonList(session.key(session.getResource())));
+        session.createChild(action(menu, "newChild", "Element"), false);
+        EObject top = session.getResource().getContents().get(1);
+        List<String> keys = Collections.singletonList(session.key(top));
+
+        // Into the Model: onto it (into a chosen feature), or next to one of its elements
+        assertTrue(session.canDrop(session.key(model), "on", false, keys));
+        session.drop(session.key(model), "on", false, keys, "firstElements");
+        assertEquals(model, top.eContainer());
+        assertEquals(1, session.getResource().getContents().size());
+        session.undo();
+        assertEquals(top, session.getResource().getContents().get(1));
+        session.drop(session.key(e1), "before", false, keys, null);
+        assertEquals(e1.eContainmentFeature(), top.eContainmentFeature());
+        assertEquals("null,E1,E2", names(model, "secondElements")); // the top-level Element has no name, and is first
+        session.undo();
+
+        // Out of the Model: onto the resource, or next to the Model
+        List<String> e1Key = Collections.singletonList(session.key(e1));
+        session.drop(session.key(session.getResource()), "on", false, e1Key, null);
+        assertEquals(e1, session.getResource().getContents().get(2));
+        session.undo();
+        session.drop(session.key(model), "before", false, e1Key, null);
+        assertEquals(e1, session.getResource().getContents().get(0));
+        session.undo();
+        assertEquals(model, e1.eContainer());
+
+        // Cut, paste and delete of top-level objects
+        String topMenu = session.menu(keys);
+        assertTrue(topMenu.contains("\"canCut\":true") && topMenu.contains("\"canDelete\":true"), topMenu);
+        session.cut(keys);
+        assertEquals(1, session.getResource().getContents().size());
+        session.paste(session.key(session.getResource()), null);
+        assertEquals(2, session.getResource().getContents().size());
+        session.delete(Collections.singletonList(session.key(session.getResource().getContents().get(1))));
+        assertEquals(1, session.getResource().getContents().size());
+
+        // In a metamodel, only packages can be at the top level
+        EditorSession metamodel = EditorSession.open("library.ecore", resource("library.ecore"), null, null);
+        EPackage pkg = (EPackage) root(metamodel);
+        List<String> book = Collections.singletonList(metamodel.key(pkg.getEClassifier("Book")));
+        assertFalse(metamodel.canDrop(metamodel.key(metamodel.getResource()), "on", false, book));
+        assertFalse(metamodel.canDrop(metamodel.key(pkg), "before", false, book));
+    }
+
+    @Test
     void createsNewModel() throws Exception {
         EditorSession session = EditorSession.newModel("library.ecore", resource("library.ecore"));
         assertEquals(EditorSession.Mode.MODEL, session.getMode());
@@ -229,7 +446,7 @@ class EditorSessionTest {
         assertEquals(2, list(library, "books").size());
         String menu = session.menu(Collections.singletonList(session.key(branch)));
         assertTrue(menu.contains("\"canPaste\":true"), menu);
-        session.paste(session.key(branch));
+        session.paste(session.key(branch), null);
         assertEquals(1, list(branch, "books").size());
     }
 
@@ -239,7 +456,7 @@ class EditorSessionTest {
         EObject library = root(session);
         EObject book = list(library, "books").get(1);
         session.copy(Collections.singletonList(session.key(book)));
-        session.paste(session.key(library));
+        session.paste(session.key(library), null);
         assertEquals(4, list(library, "books").size());
         assertEquals("Death on the Nile", get(list(library, "books").get(3), "title"));
     }
@@ -253,13 +470,13 @@ class EditorSessionTest {
         List<String> keys = Collections.singletonList(session.key(book));
         assertTrue(session.canDrop(session.key(branch), "on", false, keys));
         assertFalse(session.canDrop(session.key(list(library, "writers").get(0)), "on", false, keys));
-        session.drop(session.key(branch), "on", false, keys);
+        session.drop(session.key(branch), "on", false, keys, null);
         assertEquals(list(branch, "books").get(0), book);
         session.undo();
         assertEquals(library, book.eContainer());
         // Reorder: drop the first book after the last
         EObject last = list(library, "books").get(2);
-        session.drop(session.key(last), "after", false, keys);
+        session.drop(session.key(last), "after", false, keys, null);
         assertEquals(book, list(library, "books").get(2));
     }
 
@@ -341,6 +558,8 @@ class EditorSessionTest {
         EPackage pkg = (EPackage) root(session);
         EClass tree = (EClass) pkg.getEClassifier("Tree");
         String treeChildren = session.children(session.key(tree));
+        assertTrue(treeChildren.contains("\"type\":\"EAttribute\",\"name\":\"label : EString\""), treeChildren);
+        assertTrue(treeChildren.contains("\"feature\":\"EStructural Features\""), treeChildren);
         assertTrue(treeChildren.contains("label : EString"), treeChildren);
         assertTrue(treeChildren.contains("icons/org.eclipse.emf.ecore.edit/full/obj16/EAttribute.gif"), treeChildren);
 
