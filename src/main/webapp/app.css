@@ -370,6 +370,13 @@ sl-textarea.invalid::part(base) {
   border-color: var(--sl-color-danger-500);
 }
 
+/* The choices of a property: the same size as the values in the small inputs (Shoelace's options are larger) */
+.property-editor sl-option::part(base) {
+  font-size: var(--sl-input-font-size-small);
+  padding-top: 0.25em;
+  padding-bottom: 0.25em;
+}
+
 sl-option img, sl-menu-item img, .choice-icon {
   width: 16px;
   height: 16px;
