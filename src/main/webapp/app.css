@@ -124,6 +124,10 @@ main {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  /* Grid items default to their content's height: without this the panes cannot shrink back
+     after the window gets shorter, because the tree's list keeps its earlier, taller height */
+  min-height: 0;
+  overflow: hidden;
   background: var(--sl-panel-background-color);
 }
 
@@ -154,6 +158,8 @@ main {
 .pane-header sl-input {
   margin-left: auto;
   width: 200px;
+  min-width: 0;
+  flex-shrink: 1;
 }
 
 /* ---------------------------------------------------------------- tree */
@@ -183,10 +189,14 @@ main {
   --wb-drop-source-color: var(--sl-color-neutral-200);
   --wb-dim-color: var(--sl-color-neutral-500);
   --wb-error-color: var(--sl-color-danger-600);
+  /* Rows are 26px (rowHeightPx in app.js): make icons and expanders as tall as the row's content, so they are centred */
+  --wb-icon-outer-height: 24px;
 }
 
 #tree.wunderbaum {
   font-size: var(--sl-font-size-small);
+  /* Wunderbaum always shows a vertical scrollbar (overflow-y: scroll); only show one when needed */
+  overflow-y: auto;
 }
 
 /* Multi-selection (ctrl/cmd- or shift-click) */
@@ -196,6 +206,12 @@ main {
 #tree.wunderbaum div.wb-row.wb-selected.wb-active,
 #tree.wunderbaum div.wb-row.wb-active {
   background-color: var(--sl-color-primary-100);
+}
+
+/* Centre the expander glyphs in the row, like the icons */
+#tree.wunderbaum span.wb-node i.wb-expander {
+  vertical-align: top;
+  line-height: var(--wb-icon-outer-height);
 }
 
 /* EMF's icons are 16px GIFs */

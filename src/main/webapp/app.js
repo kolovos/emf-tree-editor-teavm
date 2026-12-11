@@ -1121,7 +1121,7 @@ function setupToolbar() {
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && !$("welcome").hidden && info && !document.querySelector("sl-dialog[open]")) cancelOpen();
   });
-  $("expand-all").addEventListener("click", () => tree && tree.expandAll(true, { depth: 6 }));
+  $("expand-all").addEventListener("click", () => tree && tree.expandAll(true, { depth: 6, loadLazy: true }));
   $("collapse-all").addEventListener("click", () => tree && tree.expandAll(false));
   $("property-filter").addEventListener("sl-input", () => showProperties(propertiesKey));
   $("problems-close").addEventListener("click", () => $("problems-dialog").hide());
