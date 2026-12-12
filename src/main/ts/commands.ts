@@ -8,11 +8,13 @@ import type { CommandResult, EditorState } from "./api/types";
 import { updateElementParam } from "./links";
 import { chooseFeature } from "./menu/feature-chooser";
 import { showProperties } from "./properties/view";
-import { editor, info, tree } from "./state";
+import { editor, tree } from "./state";
+import { isResource } from "./tree/nodes";
 import { rebuildTree, refreshTree, reveal } from "./tree/refresh";
 import { clearSelection, selectedKeys, updateSelectionInfo } from "./tree/selection";
 import { $, MOD, REDO_SHORTCUT } from "./util/dom";
 import { error, setStatus } from "./util/notify";
+import { updateHeader } from "./views";
 import type { WunderbaumNode } from "wb_node";
 
 /** Handles the result of a command: refresh, then select the affected objects, as EMF does. */
@@ -49,6 +51,7 @@ export async function afterCommand(result: CommandResult, done?: string): Promis
   if (active) updateElementParam(active.key);
   updateState(result.state);
   updateSelectionInfo();
+  updateHeader();
   if (done) setStatus(done);
 }
 
@@ -103,8 +106,9 @@ export async function paste(keys = selectedKeys(), feature: string | null = null
 }
 
 export function remove(keys = selectedKeys()): void {
-  if (!keys.length || keys.includes(info().root.key)) return;
-  afterCommand(api.delete(keys), "Deleted");
+  if (!keys.length) return;
+  const resources = keys.every((k) => { const n = tree().findKey(k); return !!n && isResource(n); });
+  afterCommand(api.delete(keys), resources ? "Removed from the editor" : "Deleted");
 }
 
 export function createChild(index: number, sibling: boolean): void {

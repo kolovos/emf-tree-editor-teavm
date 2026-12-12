@@ -8,6 +8,8 @@ import type { OpenInfo } from "./api/types";
 export const editor = {
   /** The tree, once a document is open. */
   tree: null as Wunderbaum | null,
+  /** The tree of the metamodels shown beside the models, while it is shown. */
+  metamodelTree: null as Wunderbaum | null,
   /** The open document, from emfOpen or emfNew. */
   info: null as OpenInfo | null,
   /** The key of the object shown in the properties view. */

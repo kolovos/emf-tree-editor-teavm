@@ -57,53 +57,75 @@
       <sl-card class="welcome-card">
         <div slot="header" class="welcome-header">
           <h1>Open a model</h1>
-          <p>Choose a metamodel (<code>.ecore</code> or Emfatic <code>.emf</code>) and a model (<code>.xmi</code>) to edit.
-             Leave the model out to edit the metamodel itself, or start from scratch with a new metamodel or a new model.</p>
+          <p>Choose metamodels (<code>.ecore</code> or Emfatic <code>.emf</code>) and models (<code>.xmi</code>) to edit.
+             Leave the models out to edit the metamodels themselves, or start from scratch with a new metamodel or a new model.</p>
         </div>
         <div class="drop-zone" id="drop-zone">
           <sl-icon name="upload"></sl-icon>
-          <p>Drop files here, or choose them below</p>
+          <p>Drop files here, or choose them or give their URLs below</p>
         </div>
         <div class="file-pickers">
-          <label class="file-picker">
-            <span class="file-picker-label">Metamodel <span class="required">*</span></span>
-            <input type="file" id="metamodel-file" accept=".ecore,.emf,.xmi,.xml">
-            <span class="file-picker-name" id="metamodel-file-name">No file chosen</span>
-          </label>
-          <label class="file-picker">
-            <span class="file-picker-label">Model <span class="optional">(optional)</span></span>
-            <input type="file" id="model-file">
-            <span class="file-picker-name" id="model-file-name">No file chosen</span>
-          </label>
+          <div class="file-picker" id="metamodel-picker">
+            <div class="file-picker-head">
+              <span class="file-picker-label">Metamodels <span class="required">*</span></span>
+              <span class="file-picker-buttons">
+                <sl-button size="small" id="metamodel-choose"><sl-icon slot="prefix" name="folder2-open"></sl-icon>Choose…</sl-button>
+                <sl-button size="small" id="metamodel-url"><sl-icon slot="prefix" name="link-45deg"></sl-icon>URL…</sl-button>
+              </span>
+              <input type="file" id="metamodel-file" accept=".ecore,.emf,.xmi,.xml" multiple>
+            </div>
+            <ul class="file-list" id="metamodel-list"></ul>
+          </div>
+          <div class="file-picker" id="model-picker">
+            <div class="file-picker-head">
+              <span class="file-picker-label">Models <span class="optional">(optional)</span></span>
+              <span class="file-picker-buttons">
+                <sl-button size="small" id="model-choose"><sl-icon slot="prefix" name="folder2-open"></sl-icon>Choose…</sl-button>
+                <sl-button size="small" id="model-url"><sl-icon slot="prefix" name="link-45deg"></sl-icon>URL…</sl-button>
+              </span>
+              <input type="file" id="model-file" multiple>
+            </div>
+            <ul class="file-list" id="model-list"></ul>
+          </div>
         </div>
+        <p class="uri-hint">Each file gets a URI, which says where it belongs. References between files are resolved
+          and saved relative to these URIs, so give files the URIs they have in your workspace
+          (e.g. <code>platform:/resource/project/models/library.xmi</code>) if they refer to each other by relative paths.</p>
         <div slot="footer" class="welcome-footer">
           <div class="examples">
             Examples:
             <a href="?metamodel=examples/library.ecore&amp;model=examples/library.xmi">library model</a> ·
             <a href="?metamodel=examples/tree.emf&amp;model=examples/tree.xmi">tree model (Emfatic)</a> ·
             <a href="?metamodel=examples/library.ecore">library metamodel</a> ·
-            <a href="?metamodel=examples/library.ecore&amp;model=new">new library model</a>
+            <a href="?metamodel=examples/library.ecore&amp;model=new">new library model</a> ·
+            <a href="?metamodel=examples/library.ecore&amp;model=examples/library.xmi&amp;model=examples/branch/branch.xmi">two library models with references between them</a>
           </div>
           <div class="welcome-actions">
             <sl-button id="welcome-cancel" variant="text" hidden>Cancel</sl-button>
             <sl-button id="welcome-new-metamodel"><sl-icon slot="prefix" name="file-earmark-plus"></sl-icon>New metamodel</sl-button>
-            <sl-tooltip content="Creates an empty model conforming to the chosen metamodel">
+            <sl-tooltip content="Creates an empty model conforming to the chosen metamodels">
               <sl-button id="welcome-new-model" disabled><sl-icon slot="prefix" name="file-earmark-plus"></sl-icon>New model</sl-button>
             </sl-tooltip>
             <sl-button variant="primary" id="welcome-open" disabled>Open</sl-button>
           </div>
         </div>
       </sl-card>
-      <p class="hint">You can also open files from URLs: <code>?metamodel=&lt;url&gt;&amp;model=&lt;url&gt;</code>.
-        Use <code>new</code> for either to create one: <code>?metamodel=new</code>, <code>?metamodel=&lt;url&gt;&amp;model=new</code></p>
+      <p class="hint">You can also open files from URLs: <code>?metamodel=&lt;url&gt;&amp;model=&lt;url&gt;</code>, each as often as needed.
+        Use <code>new</code> to create one: <code>?metamodel=new</code>, <code>?metamodel=&lt;url&gt;&amp;model=new</code></p>
     </section>
 
     <sl-split-panel id="editor" position="33.33" hidden>
       <sl-icon slot="divider" name="grip-vertical"></sl-icon>
+      <!-- The tree above, and the metamodels of the models below it while they are shown -->
+      <sl-split-panel slot="start" vertical id="left-split" class="closable-split left-split split-closed" position="100" disabled>
+      <sl-icon slot="divider" name="grip-horizontal"></sl-icon>
       <div slot="start" class="pane tree-pane">
         <div class="pane-header">
           <span class="pane-title"><sl-icon name="diagram-3"></sl-icon> Tree</span>
           <span class="pane-actions">
+            <sl-tooltip content="Add a model or open more files"><sl-icon-button name="file-earmark-plus" label="Add resources" id="add-resource"></sl-icon-button></sl-tooltip>
+            <sl-tooltip id="toggle-metamodels-tip" content="Show the metamodels"><sl-icon-button name="boxes" label="Show the metamodels" id="toggle-metamodels"></sl-icon-button></sl-tooltip>
+            <sl-tooltip id="toggle-inherited-tip" content="Show inherited features"><sl-icon-button name="layers" label="Show inherited features" id="toggle-inherited"></sl-icon-button></sl-tooltip>
             <sl-tooltip id="toggle-types-tip" content="Hide element types"><sl-icon-button name="type" label="Show element types" id="toggle-types"></sl-icon-button></sl-tooltip>
             <sl-tooltip id="toggle-features-tip" content="Show containing features"><sl-icon-button name="tag" label="Show containing features" id="toggle-features"></sl-icon-button></sl-tooltip>
             <sl-tooltip content="Expand all"><sl-icon-button name="arrows-expand" label="Expand all" id="expand-all"></sl-icon-button></sl-tooltip>
@@ -112,7 +134,22 @@
         </div>
         <div id="tree" class="wb-skeleton wb-initializing wb-no-select"></div>
       </div>
-      <div slot="end" class="pane properties-pane">
+      <div slot="end" class="pane metamodel-pane" id="metamodel-pane">
+        <div class="pane-header">
+          <span class="pane-title"><sl-icon name="boxes"></sl-icon> Metamodels <span class="pane-note">read-only</span></span>
+          <span class="pane-actions">
+            <sl-tooltip id="metamodels-sort-tip" content="Sort alphabetically"><sl-icon-button name="sort-alpha-down" label="Sort alphabetically" id="metamodels-sort"></sl-icon-button></sl-tooltip>
+            <sl-tooltip id="metamodels-inherited-tip" content="Show inherited features"><sl-icon-button name="layers" label="Show inherited features" id="metamodels-inherited"></sl-icon-button></sl-tooltip>
+            <sl-tooltip content="Hide the metamodels"><sl-icon-button name="x" label="Hide the metamodels" id="metamodels-close"></sl-icon-button></sl-tooltip>
+          </span>
+        </div>
+        <div id="metamodel-tree" class="wb-skeleton wb-initializing wb-no-select"></div>
+      </div>
+      </sl-split-panel>
+      <!-- Properties above, and the XMI view below them while it is open -->
+      <sl-split-panel slot="end" vertical id="side-split" class="closable-split side-split split-closed" position="100" disabled>
+      <sl-icon slot="divider" name="grip-horizontal"></sl-icon>
+      <div slot="start" class="pane properties-pane">
         <div class="pane-header">
           <span class="pane-title"><sl-icon name="list-ul"></sl-icon> Properties</span>
           <sl-input id="property-filter" size="small" placeholder="Filter" clearable>
@@ -121,6 +158,20 @@
         </div>
         <div id="properties" class="properties"></div>
       </div>
+      <div slot="end" class="pane xmi-pane" id="xmi-pane">
+        <div class="pane-header">
+          <span class="pane-title"><sl-icon name="filetype-xml"></sl-icon> XMI <span id="xmi-name" class="xmi-name"></span></span>
+          <span class="pane-actions">
+            <sl-tooltip content="Refresh"><sl-icon-button name="arrow-repeat" label="Refresh the XMI" id="xmi-refresh"></sl-icon-button></sl-tooltip>
+            <sl-tooltip content="Copy the XMI"><sl-icon-button name="copy" label="Copy the XMI" id="xmi-copy"></sl-icon-button></sl-tooltip>
+            <sl-tooltip content="Download the XMI"><sl-icon-button name="download" label="Download the XMI" id="xmi-download"></sl-icon-button></sl-tooltip>
+            <sl-tooltip content="Close"><sl-icon-button name="x" label="Close the XMI view" id="xmi-close"></sl-icon-button></sl-tooltip>
+          </span>
+        </div>
+        <div id="xmi-uri" class="xmi-uri"></div>
+        <pre id="xmi-code" class="xmi-code"></pre>
+      </div>
+      </sl-split-panel>
     </sl-split-panel>
   </main>
 
@@ -128,6 +179,9 @@
     <span id="status">Ready</span>
     <span id="selection-info"></span>
   </footer>
+
+  <!-- Files to add to the editor -->
+  <input type="file" id="add-files-input" multiple hidden>
 
   <!-- Context menu, positioned at the pointer -->
   <div id="context-menu" class="context-menu" hidden></div>
@@ -158,6 +212,14 @@
     <sl-button slot="footer" variant="primary" id="list-ok">OK</sl-button>
   </sl-dialog>
 
+  <!-- Opening more files by URL -->
+  <sl-dialog id="url-dialog" label="Open from URLs">
+    <sl-textarea id="url-input" rows="4" resize="auto"
+                 help-text="One URL per line. Relative URLs are relative to this page; files on other sites must allow cross-origin requests (CORS). Each file's URI is its URL."></sl-textarea>
+    <sl-button slot="footer" id="url-cancel">Cancel</sl-button>
+    <sl-button slot="footer" variant="primary" id="url-open"><sl-icon slot="prefix" name="link-45deg"></sl-icon>Open</sl-button>
+  </sl-dialog>
+
   <!-- Problems found when opening files -->
   <sl-dialog id="problems-dialog" label="The files could not be opened">
     <div class="problems-intro"><sl-icon name="exclamation-triangle"></sl-icon> <span id="problems-message"></span></div>
@@ -165,12 +227,13 @@
     <sl-button slot="footer" variant="primary" id="problems-close">Close</sl-button>
   </sl-dialog>
 
-  <!-- Saving a metamodel: as Ecore, Emfatic or both -->
-  <sl-dialog id="save-dialog" label="Save metamodel">
-    <p>Download the metamodel as Ecore XMI, as Emfatic source, or both.</p>
+  <!-- Saving several files: several resources, or a metamodel as Ecore and Emfatic -->
+  <sl-dialog id="save-dialog" label="Save">
+    <p id="save-intro"></p>
     <div id="save-files" class="save-files"></div>
     <sl-button slot="footer" id="save-cancel">Close</sl-button>
-    <sl-button slot="footer" variant="primary" id="save-both"><sl-icon slot="prefix" name="download"></sl-icon>Download both</sl-button>
+    <sl-button slot="footer" id="save-changed"><sl-icon slot="prefix" name="download"></sl-icon>Download changed</sl-button>
+    <sl-button slot="footer" variant="primary" id="save-all"><sl-icon slot="prefix" name="download"></sl-icon>Download all</sl-button>
   </sl-dialog>
 
   <!-- Components that the script creates later: here so that Shoelace's autoloader defines them at startup -->

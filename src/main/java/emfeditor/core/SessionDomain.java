@@ -9,6 +9,7 @@ import org.eclipse.emf.common.command.UnexecutableCommand;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EPackage;
 import org.eclipse.emf.ecore.resource.Resource;
+import org.eclipse.emf.ecore.resource.ResourceSet;
 import org.eclipse.emf.edit.command.AddCommand;
 import org.eclipse.emf.edit.command.CommandParameter;
 import org.eclipse.emf.edit.command.MoveCommand;
@@ -27,8 +28,9 @@ final class SessionDomain extends AdapterFactoryEditingDomain {
     /** When editing a metamodel: only packages may be at the top level. */
     boolean packagesOnly;
 
-    SessionDomain(ComposedAdapterFactory adapterFactory, Map<Resource, Boolean> readOnly) {
-        super(adapterFactory, new BasicCommandStack(), readOnly);
+    SessionDomain(ComposedAdapterFactory adapterFactory, ResourceSet resourceSet, Map<Resource, Boolean> readOnly) {
+        super(adapterFactory, new BasicCommandStack(), resourceSet);
+        setResourceToReadOnlyMap(readOnly);
     }
 
     @Override

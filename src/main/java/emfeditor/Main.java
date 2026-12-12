@@ -21,46 +21,62 @@ public class Main {
     }
 
     /**
-     * Opens a model and its metamodel, or the metamodel alone (modelText null or "") for editing.
-     * Returns the session's info, or {error, problems}.
+     * Opens models and their metamodels, or metamodels alone (no models) for editing. Each list is a JSON array of
+     * [name, uri, text, name, uri, text, ...]; an empty uri stands for the file's name. Returns the session's info,
+     * or {error, problems}.
      */
     // On failure the current session is kept, so that the page can return to it
     @JSExport
-    public static String emfOpen(String metamodelName, String metamodelText, String modelName, String modelText) {
+    public static String emfOpen(String metamodels, String models) {
         try {
-            session = EditorSession.open(metamodelName, metamodelText, modelName,
-                    modelText == null || modelText.isEmpty() && (modelName == null || modelName.isEmpty())
-                            ? null : modelText);
+            session = EditorSession.open(EditorSession.Source.list(Json.parseStringArray(metamodels)),
+                    EditorSession.Source.list(Json.parseStringArray(models)));
             return session.info();
         } catch (EditorException e) {
-            return new Json().beginObject().prop("error", "The files could not be opened.")
-                    .prop("problems", e.getProblems()).endObject().toString();
+            return failure("The files could not be opened.", e);
         } catch (Throwable t) {
-            return new Json().beginObject().prop("error", "Internal error: " + t)
-                    .prop("problems", java.util.Collections.singletonList(String.valueOf(t.getMessage())))
-                    .endObject().toString();
+            return internalError(t);
         }
     }
 
     /**
-     * Opens a new document: a new metamodel when no metamodel is given, otherwise a new, empty model
-     * conforming to the metamodel.
+     * Opens a new document: a new metamodel when no metamodels are given, otherwise a new, empty model conforming
+     * to the metamodels (a JSON array as for {@link #emfOpen}).
      */
     @JSExport
-    public static String emfNew(String metamodelName, String metamodelText) {
+    public static String emfNew(String metamodels) {
         try {
-            session = metamodelText == null || metamodelText.isEmpty()
-                    ? EditorSession.newMetamodel()
-                    : EditorSession.newModel(metamodelName, metamodelText);
+            session = EditorSession.newModel(EditorSession.Source.list(Json.parseStringArray(metamodels)));
             return session.info();
         } catch (EditorException e) {
-            return new Json().beginObject().prop("error", "The metamodel could not be opened.")
-                    .prop("problems", e.getProblems()).endObject().toString();
+            return failure("The metamodel could not be opened.", e);
         } catch (Throwable t) {
-            return new Json().beginObject().prop("error", "Internal error: " + t)
-                    .prop("problems", java.util.Collections.singletonList(String.valueOf(t.getMessage())))
-                    .endObject().toString();
+            return internalError(t);
         }
+    }
+
+    /** Adds a new, empty model (or metamodel, when editing metamodels) to the session. */
+    @JSExport
+    public static String emfAddNew() {
+        return guard(() -> session.addNew());
+    }
+
+    /** Adds files to the session, given as for {@link #emfOpen}. */
+    @JSExport
+    public static String emfAddFiles(String metamodels, String models) {
+        return guard(() -> session.addFiles(EditorSession.Source.list(Json.parseStringArray(metamodels)),
+                EditorSession.Source.list(Json.parseStringArray(models))));
+    }
+
+    private static String failure(String message, EditorException e) {
+        return new Json().beginObject().prop("error", message).prop("problems", e.getProblems()).endObject()
+                .toString();
+    }
+
+    private static String internalError(Throwable t) {
+        return new Json().beginObject().prop("error", "Internal error: " + t)
+                .prop("problems", java.util.Collections.singletonList(String.valueOf(t.getMessage())))
+                .endObject().toString();
     }
 
     @JSExport
@@ -180,6 +196,33 @@ public class Main {
     @JSExport
     public static String emfSave() {
         return guard(() -> session.save());
+    }
+
+    /** The XMI of the resource, or of the element's resource, with a key: {ok, name, uri, content, firstLine, lastLine}. */
+    @JSExport
+    public static String emfXmi(String key) {
+        return guard(() -> session.xmi(key));
+    }
+
+    /** The metamodels shown beside the models: [node]. */
+    @JSExport
+    public static String emfMetamodelRoots() {
+        return guard(() -> session.metamodelRoots());
+    }
+
+    /** The path to a model element's class in the metamodels: {ok, path} or {ok: false, error}. */
+    @JSExport
+    public static String emfTypePath(String key) {
+        return guard(() -> session.typePath(key));
+    }
+
+    /** Shows or hides the features that classes inherit, in the tree. */
+    @JSExport
+    public static String emfSetShowInherited(boolean show) {
+        return guard(() -> {
+            session.setShowInherited(show);
+            return "{\"ok\":true}";
+        });
     }
 
     private interface Call {

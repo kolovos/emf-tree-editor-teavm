@@ -1,4 +1,4 @@
-/** The tree's context menu: New Child/Sibling, undo/redo, clipboard, Delete and Copy Link, as in EMF's editors. */
+/** The tree's context menu: New Child/Sibling, undo/redo, clipboard, Delete, Go to Type, View XMI and Copy Link, as in EMF's editors. */
 import type { WunderbaumNode } from "wb_node";
 import { api } from "../api/java";
 import type { ChildAction } from "../api/types";
@@ -10,6 +10,8 @@ import { clearSelection, selectedKeys } from "../tree/selection";
 import { escapeHtml, isMac, MOD, REDO_SHORTCUT } from "../util/dom";
 import { iconHtml } from "../util/icons";
 import { menuItem, showMenu } from "./popup";
+import { viewXmi } from "../xmi-view";
+import { goToType } from "../metamodels";
 
 /** Opens the menu for the row that was right-clicked, selecting it unless it is part of the selection. */
 export function onContextMenu(e: MouseEvent): void {
@@ -49,8 +51,10 @@ export function openContextMenu(x: number, y: number): void {
           <sl-menu slot="submenu">${pasteFeatures.map((f) => menuItem("paste:" + f.name, f.label)).join("")}</sl-menu></sl-menu-item>`
       : menuItem("paste", "Paste", { disabled: !menu.canPaste, iconName: "clipboard", shortcutText: MOD + "V" })}
     <sl-divider></sl-divider>
-    ${menuItem("delete", "Delete", { disabled: !menu.canDelete, iconName: "trash3", shortcutText: isMac ? "⌫" : "Del" })}
+    ${menuItem("delete", menu.resources ? "Remove from Editor" : "Delete", { disabled: !menu.canDelete, iconName: menu.resources ? "x-square" : "trash3", shortcutText: isMac ? "⌫" : "Del" })}
     <sl-divider></sl-divider>
+    ${editor.info?.mode === "model" ? menuItem("type", "Go to Type", { disabled: !menu.canGoToType, iconName: "box-arrow-in-up-right" }) : ""}
+    ${menuItem("xmi", "View XMI", { disabled: !menu.canViewXmi, iconName: "filetype-xml" })}
     ${menuItem("link", "Copy Link", { disabled: !link, iconName: "link-45deg" })}
   </sl-menu>`;
   showMenu(html, x, y, (value) => runAction(value, keys));
@@ -96,5 +100,7 @@ function runAction(value: string, keys: string[]): void {
     case "copy": return copy(keys);
     case "delete": return remove(keys);
     case "link": copyLink(keys[0]); return;
+    case "xmi": return viewXmi(keys[0]);
+    case "type": goToType(keys[0]); return;
   }
 }

@@ -53,6 +53,8 @@ export function setupKeyboard(): void {
     }
     if ($("tree").contains(document.activeElement)) return;
     const action = shortcut(e);
+    // In the metamodels, which cannot be changed, only saving and undoing apply (to the models)
+    if (action && $("metamodel-tree").contains(document.activeElement) && ![save, undo, redo].includes(action)) return;
     if (action && !(e.key === "Backspace" || e.key === "Delete")) {
       e.preventDefault();
       action();

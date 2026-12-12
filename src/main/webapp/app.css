@@ -164,7 +164,8 @@ main {
 
 /* ---------------------------------------------------------------- tree */
 
-#tree {
+/* Both trees, by id: the rules must be more specific than Wunderbaum's own (e.g. its border and icon sizes) */
+:is(#tree, #metamodel-tree) {
   flex: 1;
   min-height: 0;
   border: none;
@@ -193,29 +194,29 @@ main {
   --wb-icon-outer-height: 24px;
 }
 
-#tree.wunderbaum {
+:is(#tree, #metamodel-tree).wunderbaum {
   font-size: var(--sl-font-size-small);
   /* Wunderbaum always shows a vertical scrollbar (overflow-y: scroll); only show one when needed */
   overflow-y: auto;
 }
 
 /* Multi-selection (ctrl/cmd- or shift-click) */
-#tree.wunderbaum div.wb-row.wb-selected {
+:is(#tree, #metamodel-tree).wunderbaum div.wb-row.wb-selected {
   background-color: var(--sl-color-primary-50);
 }
-#tree.wunderbaum div.wb-row.wb-selected.wb-active,
-#tree.wunderbaum div.wb-row.wb-active {
+:is(#tree, #metamodel-tree).wunderbaum div.wb-row.wb-selected.wb-active,
+:is(#tree, #metamodel-tree).wunderbaum div.wb-row.wb-active {
   background-color: var(--sl-color-primary-100);
 }
 
 /* Centre the expander glyphs in the row, like the icons */
-#tree.wunderbaum span.wb-node i.wb-expander {
+:is(#tree, #metamodel-tree).wunderbaum span.wb-node i.wb-expander {
   vertical-align: top;
   line-height: var(--wb-icon-outer-height);
 }
 
 /* EMF's icons are 16px GIFs */
-#tree.wunderbaum i.wb-icon {
+:is(#tree, #metamodel-tree).wunderbaum i.wb-icon {
   background-size: 16px 16px;
   background-repeat: no-repeat;
   background-position: center;
@@ -223,24 +224,33 @@ main {
 }
 
 /* The feature containing an element, after its title */
-#tree.wunderbaum span.wb-feature {
+:is(#tree, #metamodel-tree).wunderbaum span.wb-feature {
   margin-left: var(--sl-spacing-x-small);
   color: var(--sl-color-neutral-500);
   font-size: var(--sl-font-size-x-small);
   white-space: nowrap;
 }
-#tree.wunderbaum div.wb-row.wb-active span.wb-feature {
+:is(#tree, #metamodel-tree).wunderbaum div.wb-row.wb-active span.wb-feature {
   color: var(--sl-color-neutral-600);
 }
 
+#toggle-metamodels.on::part(base),
+#toggle-inherited.on::part(base),
+#metamodels-inherited.on::part(base),
+#metamodels-sort.on::part(base),
 #toggle-types.on::part(base),
 #toggle-features.on::part(base) {
   color: var(--sl-color-primary-600);
 }
 
-#tree.wunderbaum span.wb-title {
+:is(#tree, #metamodel-tree).wunderbaum span.wb-title {
   font-family: inherit;
 }
+
+/* Features that a class inherits, shown under it when inherited features are: dimmed, with where they come from */
+:is(#tree, #metamodel-tree).wunderbaum div.wb-row.inherited span.wb-title { color: var(--sl-color-neutral-500); font-style: italic; }
+:is(#tree, #metamodel-tree).wunderbaum div.wb-row.inherited i.wb-icon { opacity: 0.6; }
+:is(#tree, #metamodel-tree).wunderbaum div.wb-row.inherited span.wb-feature { font-style: normal; }
 
 /* While dragging, the parts of a row (title, icon, feature label, ...) do not receive pointer events, so drag
    events target the row itself. Wunderbaum works out the drop position (before/on/after) from the pointer's
@@ -250,7 +260,7 @@ main {
 }
 
 /* Drop markers */
-#tree.wunderbaum div.wb-row.wb-drop-target.wb-drop-over > span.wb-node {
+:is(#tree, #metamodel-tree).wunderbaum div.wb-row.wb-drop-target.wb-drop-over > span.wb-node {
   outline: 2px solid var(--sl-color-primary-500);
   outline-offset: -1px;
   border-radius: var(--sl-border-radius-small);
@@ -427,7 +437,7 @@ sl-option img, sl-menu-item img, .choice-icon {
 }
 
 .welcome-card {
-  width: min(640px, 100%);
+  width: min(760px, 100%);
 }
 
 .welcome-header h1 {
@@ -468,24 +478,61 @@ body.dragging .drop-zone {
 .file-picker {
   display: flex;
   flex-direction: column;
-  gap: var(--sl-spacing-2x-small);
+  gap: var(--sl-spacing-x-small);
+  min-width: 0;
   padding: var(--sl-spacing-small);
   border: 1px solid var(--sl-color-neutral-200);
   border-radius: var(--sl-border-radius-medium);
-  cursor: pointer;
 }
-
-.file-picker:hover { border-color: var(--sl-color-primary-400); }
 
 .file-picker input { display: none; }
 
+.file-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sl-spacing-x-small);
+}
+
 .file-picker-label { font-weight: var(--sl-font-weight-semibold); }
-.file-picker-name {
+.file-picker-buttons { display: flex; gap: var(--sl-spacing-2x-small); }
+
+.file-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sl-spacing-x-small);
+  max-height: 14rem;
+  overflow: auto;
+}
+
+.file-list-empty { color: var(--sl-color-neutral-500); font-size: var(--sl-font-size-small); }
+
+.file-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+}
+
+.file-row-name {
   font-family: var(--sl-font-mono);
-  color: var(--sl-color-neutral-600);
+  font-size: var(--sl-font-size-small);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.file-row-head sl-icon-button { font-size: var(--sl-font-size-small); }
+.file-row-head sl-icon-button::part(base) { padding: 2px; }
+.file-row-uri::part(input) { font-family: var(--sl-font-mono); font-size: var(--sl-font-size-x-small); }
+
+.uri-hint {
+  margin: var(--sl-spacing-small) 0 0;
+  font-size: var(--sl-font-size-x-small);
+  color: var(--sl-color-neutral-600);
 }
 
 .required { color: var(--sl-color-danger-600); }
@@ -606,6 +653,104 @@ body.dragging .drop-zone {
   border-radius: var(--sl-border-radius-medium);
   font-family: var(--sl-font-mono);
 }
+
+.save-file-text { display: flex; flex-direction: column; min-width: 0; }
+.save-file-name sl-badge { font-family: var(--sl-font-sans); vertical-align: middle; }
+.save-file-uri {
+  font-size: var(--sl-font-size-x-small);
+  color: var(--sl-color-neutral-600);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------------------------------------------------------------- XMI view */
+
+/* The XMI view under the properties, and the metamodels under the tree, in split panels that can be closed */
+.closable-split {
+  height: 100%;
+  /* A grid item of the editor's split panel: without these, a long line in the XMI or the properties widens
+     the column, and the panels change size as the selection changes */
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  --divider-width: 6px;
+  --min: 120px;
+  --max: calc(100% - 120px);
+}
+.closable-split::part(divider) { background: var(--sl-panel-border-color); }
+/* Closed: the first part takes the whole height */
+.closable-split.split-closed { --divider-width: 0px; --min: 0px; --max: 100%; }
+.closable-split.split-closed::part(divider) { display: none; }
+.closable-split.split-closed > [slot="end"] { display: none; }
+
+sl-tooltip[hidden] { display: none; }
+
+.pane-note {
+  font-weight: var(--sl-font-weight-normal);
+  font-size: var(--sl-font-size-x-small);
+  color: var(--sl-color-neutral-500);
+}
+
+.xmi-name {
+  font-family: var(--sl-font-mono);
+  font-weight: var(--sl-font-weight-normal);
+  font-size: var(--sl-font-size-small);
+  color: var(--sl-color-neutral-600);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.xmi-uri {
+  flex: none;
+  padding: var(--sl-spacing-2x-small) var(--sl-spacing-medium);
+  border-bottom: 1px solid var(--sl-panel-border-color);
+  font-family: var(--sl-font-mono);
+  font-size: var(--sl-font-size-x-small);
+  color: var(--sl-color-neutral-600);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.xmi-code {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  margin: 0;
+  overflow: auto;
+  background: var(--sl-color-neutral-50);
+  font-family: var(--sl-font-mono);
+  font-size: var(--sl-font-size-x-small);
+  line-height: 1.6;
+  counter-reset: xmi-line;
+}
+.xmi-message { padding: var(--sl-spacing-medium); color: var(--sl-color-neutral-600); white-space: normal; }
+.xmi-line {
+  display: block;
+  padding-right: var(--sl-spacing-medium);
+  white-space: pre;
+  min-width: max-content;
+}
+.xmi-line::before {
+  counter-increment: xmi-line;
+  content: counter(xmi-line);
+  display: inline-block;
+  width: 3.5em;
+  margin-right: var(--sl-spacing-small);
+  padding-right: var(--sl-spacing-x-small);
+  text-align: right;
+  color: var(--sl-color-neutral-500);
+  border-right: 1px solid var(--sl-color-neutral-200);
+  user-select: none;
+}
+/* XML syntax highlighting (Shoelace's palettes are inverted in the dark theme, so these suit both) */
+.xml-tag { color: var(--sl-color-primary-700); }
+.xml-attr { color: var(--sl-color-violet-700); }
+.xml-value { color: var(--sl-color-success-700); }
+.xml-comment { color: var(--sl-color-neutral-500); font-style: italic; }
+.xml-decl { color: var(--sl-color-neutral-500); }
+.xml-entity, .xml-cdata { color: var(--sl-color-warning-700); }
+.xmi-line.highlighted { background: var(--sl-color-primary-100); }
+.xmi-line.highlighted::before { color: var(--sl-color-primary-700); border-right-color: var(--sl-color-primary-500); }
 
 /* ---------------------------------------------------------------- status bar */
 

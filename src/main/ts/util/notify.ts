@@ -24,7 +24,8 @@ export function setStatus(text: string): void {
 }
 
 /** Shows a dialog with a message and a list of problems. */
-export function showProblems(message: string, problems: string[]): void {
+export function showProblems(message: string, problems: string[], label = "The files could not be opened"): void {
+  $<SlDialog>("problems-dialog").label = label;
   $("problems-message").textContent = message;
   $("problems-list").innerHTML = problems.map((p) => `<li>${escapeHtml(p)}</li>`).join("");
   $<SlDialog>("problems-dialog").show();

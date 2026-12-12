@@ -7,6 +7,7 @@ import org.eclipse.emf.common.command.UnexecutableCommand;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EPackage;
 import org.eclipse.emf.ecore.EReference;
+import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.edit.command.DragAndDropFeedback;
 
 /**
@@ -53,9 +54,20 @@ final class DragDrop {
         if (target == null || dragged.isEmpty()) {
             return null;
         }
+        if (target instanceof InheritedFeature || InheritedFeature.any(dragged)) {
+            return UnexecutableCommand.INSTANCE;
+        }
+        for (Object o : dragged) {
+            if (o instanceof Resource) {
+                return UnexecutableCommand.INSTANCE;
+            }
+        }
         boolean metamodel = session.getMode() == EditorSession.Mode.METAMODEL;
         String place = where == null ? "on" : where;
         if (!"on".equals(place)) {
+            if (target instanceof Resource) {
+                return UnexecutableCommand.INSTANCE;
+            }
             // Only packages at the top level of a metamodel
             if (metamodel && target instanceof EObject && ((EObject) target).eContainer() == null
                     && !allPackages(dragged)) {
@@ -76,7 +88,7 @@ final class DragDrop {
                 }
                 feature = features.get(0);
             }
-        } else if (target == session.resource && metamodel && !allPackages(dragged)) {
+        } else if (target instanceof Resource && metamodel && !allPackages(dragged)) {
             // Only packages at the top level of a metamodel
             return UnexecutableCommand.INSTANCE;
         }

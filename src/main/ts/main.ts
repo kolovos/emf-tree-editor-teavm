@@ -12,6 +12,10 @@ import { setupKeyboard } from "./keyboard";
 import { setupPopupMenu } from "./menu/popup";
 import { openFromUrl, showLoadFailure } from "./open/loader";
 import { setupWelcome } from "./open/welcome";
+import { setupResources } from "./resources";
+import { setupUrlDialog } from "./open/url-dialog";
+import { setupXmiView } from "./xmi-view";
+import { setupMetamodels } from "./metamodels";
 import { setupListEditor } from "./properties/list-editor";
 import { setupToolbar } from "./toolbar";
 import { whenDefined } from "./util/dom";
@@ -23,6 +27,10 @@ async function start(): Promise<void> {
   }
   setupToolbar();
   setupWelcome();
+  setupResources();
+  setupUrlDialog();
+  setupXmiView();
+  setupMetamodels();
   setupListEditor();
   setupKeyboard();
   setupPopupMenu();

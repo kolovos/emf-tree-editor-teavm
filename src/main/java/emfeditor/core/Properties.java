@@ -9,12 +9,14 @@ import java.util.List;
 import java.util.Objects;
 
 import org.eclipse.emf.common.command.Command;
+import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.common.util.Enumerator;
 import org.eclipse.emf.ecore.EAttribute;
 import org.eclipse.emf.ecore.EClassifier;
 import org.eclipse.emf.ecore.EDataType;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EStructuralFeature;
+import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.util.EcoreUtil;
 import org.eclipse.emf.edit.provider.IItemLabelProvider;
 import org.eclipse.emf.edit.provider.IItemPropertyDescriptor;
@@ -25,6 +27,9 @@ import org.eclipse.emf.edit.provider.IItemPropertySource;
  * to their values, which the descriptors make with commands, so they can be undone.
  */
 final class Properties {
+
+    /** The id of a resource's URI row. */
+    private static final int URI_ID = 0;
 
     private final EditorSession session;
 
@@ -45,13 +50,20 @@ final class Properties {
      * </ul>
      */
     String properties(String key) {
-        Object object = session.ids.get(key);
+        Object item = session.ids.get(key);
         Json json = new Json().beginObject();
-        if (object == null) {
+        if (item == null) {
             return json.key("rows").beginArray().endArray().endObject().toString();
         }
+        // An inherited feature shows the feature's properties, which can only be changed in its own class
+        Object object = InheritedFeature.unwrap(item);
+        boolean inherited = item instanceof InheritedFeature;
         json.prop("title", session.text(object)).prop("icon", Labels.image(session.delegator.getImage(object)));
         json.key("rows").beginArray();
+        if (object instanceof Resource) {
+            resourceRows(json, (Resource) object);
+            return json.endArray().endObject().toString();
+        }
         List<IItemPropertyDescriptor> descriptors = descriptors(object);
         for (int i = 0; i < descriptors.size(); i++) {
             IItemPropertyDescriptor descriptor = descriptors.get(i);
@@ -60,11 +72,67 @@ final class Properties {
                 .prop("name", descriptor.getDisplayName(object))
                 .prop("category", descriptor.getCategory(object))
                 .prop("description", descriptor.getDescription(object));
-            property(json, object, descriptor);
+            property(json, object, descriptor, inherited);
             json.endObject();
         }
         json.endArray();
         return json.endObject().toString();
+    }
+
+    /** The URI of a resource being edited ({@link #URI_ID}), and what it is. */
+    private void resourceRows(Json json, Resource resource) {
+        boolean editable = session.roots().contains(resource);
+        json.beginObject()
+            .prop("id", URI_ID)
+            .prop("name", "URI")
+            .prop("category", (String) null)
+            .prop("description", "Where the file belongs, e.g. file:/home/me/models/library.xmi or "
+                    + "platform:/resource/project/library.xmi. References to other resources are saved as paths "
+                    + "relative to it.")
+            .prop("display", String.valueOf(resource.getURI()))
+            .prop("editable", editable);
+        if (editable) {
+            json.prop("kind", "text").prop("multiLine", false).prop("value", String.valueOf(resource.getURI()));
+        } else {
+            json.prop("kind", "readonly");
+        }
+        json.endObject();
+        String kind = session.metamodelResources().contains(resource) ? "Metamodel" : "Model";
+        json.beginObject()
+            .prop("id", URI_ID + 1)
+            .prop("name", "Kind")
+            .prop("category", (String) null)
+            .prop("description", (String) null)
+            .prop("display", kind)
+            .prop("editable", false)
+            .prop("kind", "readonly")
+            .endObject();
+    }
+
+    /** Sets a resource's URI, with a command. */
+    private String setUri(Resource resource, String text) {
+        if (!session.roots().contains(resource)) {
+            return EditorSession.error("This property cannot be changed.");
+        }
+        URI uri;
+        try {
+            uri = ModelLoader.uri(text);
+        } catch (EditorException e) {
+            return EditorSession.error(e.getProblems().get(0));
+        }
+        if (uri.isRelative() || !uri.isHierarchical()) {
+            return EditorSession.error("Enter an absolute URI, such as file:/models/" + Labels.resourceName(resource)
+                    + ", so that references between resources can be saved as relative paths.");
+        }
+        if (uri.equals(resource.getURI())) {
+            return session.result(Collections.emptyList());
+        }
+        for (Resource other : session.resourceSet.getResources()) {
+            if (other != resource && uri.equals(other.getURI())) {
+                return EditorSession.error("Another resource has the URI " + uri + ".");
+            }
+        }
+        return session.execute(new SetUriCommand(resource, uri, session.roots()));
     }
 
     private List<IItemPropertyDescriptor> descriptors(Object object) {
@@ -72,13 +140,13 @@ final class Properties {
         return descriptors == null ? Collections.emptyList() : descriptors;
     }
 
-    private void property(Json json, Object object, IItemPropertyDescriptor descriptor) {
+    private void property(Json json, Object object, IItemPropertyDescriptor descriptor, boolean readOnly) {
         Object value = value(object, descriptor);
         IItemLabelProvider labels = descriptor.getLabelProvider(object);
         String display = displayText(object, descriptor, value, labels);
         json.prop("display", display);
         Object feature = descriptor.getFeature(object);
-        boolean editable = descriptor.canSetProperty(object) && !isReadOnly(object);
+        boolean editable = !readOnly && canSet(object, descriptor);
         json.prop("editable", editable);
         if (!editable) {
             json.prop("kind", "readonly");
@@ -204,6 +272,11 @@ final class Properties {
         return c == boolean.class || c == Boolean.class;
     }
 
+    /** Whether a property can be changed: not in a read-only resource, such as a metamodel shown beside models. */
+    private boolean canSet(Object object, IItemPropertyDescriptor descriptor) {
+        return descriptor.canSetProperty(object) && !isReadOnly(object);
+    }
+
     private boolean isReadOnly(Object object) {
         return object instanceof EObject && ((EObject) object).eResource() != null
                 && session.domain.isReadOnly(((EObject) object).eResource());
@@ -217,8 +290,11 @@ final class Properties {
     /** Sets a single-valued text property, converting the text to the attribute's data type. */
     String setText(String key, int id, String text) {
         Object object = session.ids.get(key);
+        if (object instanceof Resource && id == URI_ID) {
+            return setUri((Resource) object, text);
+        }
         IItemPropertyDescriptor descriptor = object == null ? null : descriptor(object, id);
-        if (descriptor == null || !descriptor.canSetProperty(object)) {
+        if (descriptor == null || !canSet(object, descriptor)) {
             return EditorSession.error("This property cannot be changed.");
         }
         Object value;
@@ -252,7 +328,7 @@ final class Properties {
     String setBoolean(String key, int id, boolean value) {
         Object object = session.ids.get(key);
         IItemPropertyDescriptor descriptor = object == null ? null : descriptor(object, id);
-        if (descriptor == null || !descriptor.canSetProperty(object)) {
+        if (descriptor == null || !canSet(object, descriptor)) {
             return EditorSession.error("This property cannot be changed.");
         }
         return set(object, descriptor, value);
@@ -263,7 +339,7 @@ final class Properties {
         Object object = session.ids.get(key);
         IItemPropertyDescriptor descriptor = object == null ? null : descriptor(object, id);
         List<Object> choices = descriptor == null ? null : choices(object, descriptor);
-        if (choices == null || !descriptor.canSetProperty(object) || choice >= choices.size()) {
+        if (choices == null || !canSet(object, descriptor) || choice >= choices.size()) {
             return EditorSession.error("This property cannot be changed.");
         }
         return set(object, descriptor, choice < 0 ? null : choices.get(choice));
@@ -276,7 +352,7 @@ final class Properties {
     String setList(String key, int id, List<String> items) {
         Object object = session.ids.get(key);
         IItemPropertyDescriptor descriptor = object == null ? null : descriptor(object, id);
-        if (descriptor == null || !descriptor.canSetProperty(object) || !descriptor.isMany(object)) {
+        if (descriptor == null || !canSet(object, descriptor) || !descriptor.isMany(object)) {
             return EditorSession.error("This property cannot be changed.");
         }
         List<Object> choices = choices(object, descriptor);
@@ -306,8 +382,11 @@ final class Properties {
     /** Restores a property's default value (EMF's "Restore Default Value"). */
     String reset(String key, int id) {
         Object object = session.ids.get(key);
+        if (object instanceof Resource && id == URI_ID) {
+            return setUri((Resource) object, String.valueOf(session.openedUri((Resource) object)));
+        }
         IItemPropertyDescriptor descriptor = object == null ? null : descriptor(object, id);
-        if (descriptor == null || !descriptor.canSetProperty(object)) {
+        if (descriptor == null || !canSet(object, descriptor)) {
             return EditorSession.error("This property cannot be changed.");
         }
         return change(object, () -> descriptor.resetPropertyValue(object));

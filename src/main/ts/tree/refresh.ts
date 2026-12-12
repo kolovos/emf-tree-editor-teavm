@@ -2,10 +2,29 @@
  * Keeps the tree in step with the model after commands, without rebuilding it: nodes whose children changed get
  * new children, and expansion and selection are kept.
  */
+import type { WbNodeData } from "types";
+import type { Wunderbaum } from "wunderbaum";
 import type { WunderbaumNode } from "wb_node";
 import { api } from "../api/java";
-import { tree } from "../state";
+import type { NodeJson } from "../api/types";
+import { info, tree } from "../state";
 import { toTreeNode, updateTreeNode } from "./nodes";
+
+/** A tree to keep in step: its top-level nodes, and how objects become nodes. */
+export interface SyncedTree {
+  tree: Wunderbaum;
+  top: () => NodeJson[];
+  toNode: (data: NodeJson) => WbNodeData;
+  /** Whether nodes show their types, for updating their titles. */
+  types?: boolean;
+  /** The children of an object, if not as the Java side gives them (e.g. sorted). */
+  children?: (key: string) => NodeJson[];
+}
+
+/** The tree of the resources being edited. */
+const editedTree = (): SyncedTree => ({
+  tree: tree(), top: () => api.children(info().rootKey), toNode: (n) => toTreeNode(n),
+});
 
 interface ViewState {
   expanded: Set<string>;
@@ -16,14 +35,12 @@ interface ViewState {
 /** Nodes that were open when they lost their last child, to reopen if they get children again. */
 const emptiedWhileExpanded = new Set<string>();
 
-/** The node of the resource at the top of the tree. */
-function resourceNode(): WunderbaumNode {
-  return tree().root.children![0];
-}
-
-/** Brings the tree in line with the model after a command, keeping expanded nodes expanded. */
-export async function refreshTree(): Promise<void> {
-  const t = tree();
+/**
+ * Brings a tree (by default the resources being edited) in line with the model after a command, keeping expanded
+ * nodes expanded.
+ */
+export async function refreshTree(synced: SyncedTree = editedTree()): Promise<void> {
+  const t = synced.tree;
   // Expansion and selection are recorded for the whole tree first, as a command can move
   // objects between parents (drag and drop, cut and paste) and they should stay expanded.
   const view: ViewState = {
@@ -32,16 +49,16 @@ export async function refreshTree(): Promise<void> {
     active: t.getActiveNode()?.key,
   };
   t.visit((n) => { if (n.expanded) view.expanded.add(n.key); });
-  // The resource node at the top is never replaced
-  await syncChildren(resourceNode(), view);
+  await syncChildren(synced, t.root, view);
 }
 
-/** Rebuilds the tree below the resource; the fallback if a refresh fails. */
+/** Rebuilds the tree from the resources down; the fallback if a refresh fails. */
 export async function rebuildTree(): Promise<void> {
-  const root = resourceNode();
+  const root = tree().root;
   root.removeChildren();
-  root.addChildren(api.children(root.key).map(toTreeNode));
-  await root.setExpanded(true);
+  for (const resource of api.children(info().rootKey)) {
+    root.addChildren({ ...toTreeNode(resource), lazy: false, expanded: true, children: api.children(resource.key).map((n) => toTreeNode(n)) });
+  }
 }
 
 /**
@@ -49,50 +66,57 @@ export async function rebuildTree(): Promise<void> {
  * unique, so an object that a command moved must leave its old parent before it is added
  * under its new one, which the refresh may visit first.
  */
-export function detach(keys: string[]): void {
-  for (const key of keys) tree().findKey(key)?.remove();
+export function detach(keys: string[], t: Wunderbaum = tree()): void {
+  for (const key of keys) t.findKey(key)?.remove();
 }
 
-async function syncChildren(node: WunderbaumNode, view: ViewState): Promise<void> {
+async function syncChildren(synced: SyncedTree, node: WunderbaumNode, view: ViewState): Promise<void> {
+  const t = synced.tree;
   // Only called for loaded nodes; an expanded leaf (e.g. an empty package) has no children array yet
-  const kids = api.children(node.key);
+  const top = node === t.root;
+  const kids = top ? synced.top() : (synced.children ?? api.children)(node.key);
   const oldKeys = (node.children || []).map((c) => c.key);
   const newKeys = kids.map((k) => k.key);
   const same = oldKeys.length === newKeys.length && oldKeys.every((k, i) => k === newKeys[i]);
   if (!same) {
     if (!node.children) node.children = [];
     const wasExpanded = node.expanded;
+    // A resource that was not there before (new, or added back by undo) is shown expanded
+    const fresh = top ? new Set(newKeys.filter((k) => !oldKeys.includes(k))) : new Set<string>();
     node.removeChildren();
     if (kids.length) {
-      detach(newKeys);
-      node.addChildren(kids.map(toTreeNode));
+      detach(newKeys, t);
+      node.addChildren(kids.map(synced.toNode));
+      for (const k of fresh) view.expanded.add(k);
       // removeChildren() collapses the node
-      if (wasExpanded) await node.setExpanded(true);
+      if (wasExpanded && !top) await node.setExpanded(true);
       await restoreExpansion(node, view.expanded);
+      // and with its first object open, as when it was opened
+      for (const k of fresh) await t.findKey(k)?.children?.[0]?.setExpanded(true).catch(() => {});
       node.visit((n) => {
         if (view.selected.has(n.key)) n.setSelected(true);
         if (n.key === view.active) n.setActive(true, { noEvents: true });
       });
-    } else {
+    } else if (!top) {
       if (wasExpanded) emptiedWhileExpanded.add(node.key);
       node.expanded = false;
       node.lazy = false;
       node.children = null;
     }
-    node.update();
+    if (!top) node.update();
     return;
   }
   if (!node.children) return;
   for (let i = 0; i < kids.length; i++) {
     const child = node.children[i];
     const data = kids[i];
-    updateTreeNode(child, data);
+    updateTreeNode(child, data, synced.types);
     if (!child.expanded && data.lazy && emptiedWhileExpanded.delete(child.key)) {
       // It was open when it became empty (e.g. its only child was moved away) and has children again (e.g. undo)
       child.resetLazy();
       await child.setExpanded(true);
     } else if (child.expanded) {
-      await syncChildren(child, view);
+      await syncChildren(synced, child, view);
     } else if (child.children || !!child.lazy !== !!data.lazy) {
       // Collapsed: reload its children when it is next expanded
       if (data.lazy) {

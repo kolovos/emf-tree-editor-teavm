@@ -102,7 +102,7 @@ class EditorSessionTest {
     void reportsBadEmfatic() {
         EditorException e = assertThrows(EditorException.class,
                 () -> EditorSession.open("bad.emf", "package x; class {", "m.xmi", "<x/>"));
-        assertTrue(e.getProblems().get(0).startsWith("Emfatic error"), e.getProblems().toString());
+        assertTrue(e.getProblems().get(0).startsWith("bad.emf: Emfatic error"), e.getProblems().toString());
     }
 
     @Test

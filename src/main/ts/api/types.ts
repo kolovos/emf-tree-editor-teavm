@@ -18,6 +18,10 @@ export interface NodeJson {
   feature?: string;
   /** Whether the item has children (loaded when it is expanded). */
   lazy?: boolean;
+  /** A resource's URI; only resources have one. */
+  uri?: string;
+  /** For a feature that a class inherits (shown when inherited features are), the class that declares it. */
+  inheritedFrom?: string;
 }
 
 export interface EditorState {
@@ -30,13 +34,22 @@ export interface EditorState {
 
 export type Mode = "model" | "metamodel";
 
-/** What emfOpen and emfNew return for a document that could be opened. */
+/** A file to open, with the URI for its resource ("" for its name). */
+export interface SourceFile {
+  name: string;
+  uri: string;
+  text: string;
+}
+
+/** What emfOpen and emfNew return for documents that could be opened. */
 export interface OpenInfo {
   mode: Mode;
-  fileName: string;
-  metamodelName: string;
+  /** The key of the resource set, whose children (the resources being edited) are the tree's top-level nodes. */
+  rootKey: string;
+  roots: NodeJson[];
+  /** The names of the metamodels. */
+  metamodels: string[];
   warnings: string[];
-  root: NodeJson;
   state: EditorState;
 }
 
@@ -54,6 +67,12 @@ export interface CommandResult {
   error?: string;
   select?: string[][];
   state?: EditorState;
+}
+
+/** The result of adding files: a command result, with problems if they could not be opened. */
+export interface AddFilesResult extends CommandResult {
+  warnings?: string[];
+  problems?: string[];
 }
 
 /** A containment feature that objects can go into. */
@@ -78,8 +97,14 @@ export interface MenuInfo {
   canCopy: boolean;
   canPaste: boolean;
   canDelete: boolean;
+  /** Whether the selection is resources, which Delete removes from the editor. */
+  resources?: boolean;
   /** The features that the clipboard can be pasted into. */
   pasteFeatures?: FeatureOption[];
+  /** Whether the selection is one model element whose class is in the metamodels shown beside the models. */
+  canGoToType?: boolean;
+  /** Whether the selection is one resource or element, whose XMI can be viewed. */
+  canViewXmi?: boolean;
   state: EditorState;
 }
 
@@ -140,8 +165,12 @@ export interface Properties {
 
 export interface SavedFile {
   name: string;
+  /** The URI of the resource saved. */
+  uri: string;
   content: string;
   type: string;
+  /** Whether the resource changed since it was opened or last saved. */
+  modified: boolean;
 }
 
 export interface SaveResult {
@@ -150,6 +179,17 @@ export interface SaveResult {
   files: SavedFile[];
   problems?: string[];
   state?: EditorState;
+}
+
+/** The XMI of a resource, or of an element's resource with the element's lines (counted from 1; 0 for none). */
+export interface XmiResult {
+  ok: boolean;
+  error?: string;
+  name: string;
+  uri: string;
+  content: string;
+  firstLine: number;
+  lastLine: number;
 }
 
 export interface LocateResult {

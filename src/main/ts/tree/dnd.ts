@@ -7,8 +7,9 @@ import { api } from "../api/java";
 import type { Where } from "../api/types";
 import { afterCommand } from "../commands";
 import { chooseFeature } from "../menu/feature-chooser";
-import { info } from "../state";
+import { tree } from "../state";
 import { $, isMac } from "../util/dom";
+import { emfData, isResource } from "./nodes";
 import { selectedKeys } from "./selection";
 
 /** The keys of the objects being dragged. */
@@ -46,9 +47,10 @@ export function dndOptions(): DndOptionsType {
     serializeClipboardData: false,
     autoExpandMS: 800,
     dragStart: (e) => {
-      if (e.node.key === info().root.key) return false;
+      // Resources stay where they are
+      if (isResource(e.node) || emfData(e.node).inheritedFrom) return false;
       const keys = selectedKeys();
-      dragKeys = keys.includes(e.node.key) ? keys : [e.node.key];
+      dragKeys = keys.includes(e.node.key) ? keys.filter((k) => !isResource(tree().findKey(k)!) && !emfData(tree().findKey(k)!).inheritedFrom) : [e.node.key];
       e.event.dataTransfer!.effectAllowed = "copyMove";
       // Not during dragstart itself: Chrome cancels a drag whose source changes then
       setTimeout(() => { if (dragKeys.length) setDragging(true); }, 0);

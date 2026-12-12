@@ -1,6 +1,7 @@
 /*
  * Links to elements: ?element=<URI fragment> in the page's URL selects the element, and the address bar follows
- * the active element, so it always links to it.
+ * the active element, so it always links to it. Elements in any resource but the first are named
+ * <resource name>#<fragment>.
  */
 import { api } from "./api/java";
 import { editor } from "./state";
@@ -8,13 +9,13 @@ import { reveal } from "./tree/refresh";
 import { showProblems, toast, warn } from "./util/notify";
 
 /**
- * Whether the page's URL can reopen the current document, so that it can link to elements in it: the files came
- * from URLs (not uploads) and are not new.
+ * Whether the page's URL can reopen what is open, so that it can link to elements in it: the files came from URLs
+ * (not uploads) and none is new.
  */
 function linkable(): boolean {
   const params = new URLSearchParams(location.search);
-  const metamodel = params.get("metamodel");
-  return !!editor.info && !!metamodel && metamodel !== "new" && params.get("model") !== "new";
+  const files = [...params.getAll("metamodel"), ...params.getAll("model")];
+  return !!editor.info && params.getAll("metamodel").length > 0 && !files.includes("new");
 }
 
 /** The current URL's query with ?element= set to the fragment, or removed when it is null. */

@@ -26,16 +26,16 @@ final class SessionContext {
         adapterFactory.addAdapterFactory(new ResourceItemProviderAdapterFactory());
         adapterFactory.addAdapterFactory(new EcoreItemProviderAdapterFactory());
         adapterFactory.addAdapterFactory(new ReflectiveItemProviderAdapterFactory());
-        domain = new SessionDomain(adapterFactory, readOnly);
-        resourceSet = domain.getResourceSet();
+        SessionResourceSet resources = new SessionResourceSet();
+        domain = new SessionDomain(adapterFactory, resources, readOnly);
+        resources.domain = domain;
+        resourceSet = resources;
         ModelLoader.configure(resourceSet);
         resourceSet.getPackageRegistry().put(EcorePackage.eNS_URI, EcorePackage.eINSTANCE);
     }
 
-    /** Makes the metamodel visible (e.g. as reference choices) but not changeable, and registers its packages. */
-    ResourceSet prepareModel(Resource metamodel) {
+    /** Makes the metamodel visible (e.g. as reference choices) but not changeable. */
+    void protect(Resource metamodel) {
         readOnly.put(metamodel, Boolean.TRUE);
-        ModelLoader.registerPackages(resourceSet, metamodel);
-        return resourceSet;
     }
 }

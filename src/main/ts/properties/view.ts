@@ -1,5 +1,6 @@
 /** The properties view: the selected object's properties, as in EMF's property sheet, grouped by category. */
 import type { SlIconButton, SlInput } from "@shoelace-style/shoelace";
+import { refreshXmi } from "../xmi-view";
 import { api } from "../api/java";
 import type { PropertyRow } from "../api/types";
 import { afterCommand } from "../commands";
@@ -11,6 +12,12 @@ import { propertyEditor } from "./editors";
 /** Shows the properties of the object with the key, or a hint if there is none. */
 export function showProperties(key: string | null): void {
   editor.propertiesKey = key;
+  renderProperties(key);
+  // The XMI view follows the selection, and changes to the model, which are always followed by this
+  refreshXmi(key);
+}
+
+function renderProperties(key: string | null): void {
   const container = $("properties");
   if (!key) {
     container.innerHTML = `<div class="properties-empty">Select an object to see its properties.</div>`;

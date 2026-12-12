@@ -1,10 +1,11 @@
-/** The tree of the open document, with Wunderbaum: lazily loaded children, multi-selection, and drag and drop. */
+/** The tree of the open resources, with Wunderbaum: lazily loaded children, multi-selection, and drag and drop. */
 import type { WunderbaumNode } from "wb_node";
 import type { InitWunderbaumOptions } from "wb_options";
 import { api } from "../api/java";
 import { onTreeKey } from "../keyboard";
 import { updateElementParam, revealElement } from "../links";
 import { onContextMenu } from "../menu/context-menu";
+import { deactivateMetamodelNode } from "../metamodels";
 import { showProperties } from "../properties/view";
 import { editor, info } from "../state";
 import { $ } from "../util/dom";
@@ -13,7 +14,7 @@ import { renderFeature, toTreeNode } from "./nodes";
 import { detach } from "./refresh";
 import { clearSelection, selectRange, updateSelectionInfo } from "./selection";
 
-/** Builds the tree for the open document, replacing the previous one. */
+/** Builds the tree for the open resources, one top-level node each, replacing the previous tree. */
 export function createTree(): void {
   if (editor.tree) {
     editor.tree.destroy();
@@ -22,12 +23,14 @@ export function createTree(): void {
     fresh.className = "wb-skeleton wb-initializing wb-no-select";
     $("tree").replaceWith(fresh);
   }
-  const root = info().root;
-  const rootChildren = api.children(root.key).map(toTreeNode);
+  // The resources being edited, expanded, with their children loaded
+  const source = info().roots.map((r) => ({
+    ...toTreeNode(r), lazy: false, expanded: true, children: api.children(r.key).map((n) => toTreeNode(n)),
+  }));
   const options: InitWunderbaumOptions & { autoActivate: boolean } = {
     element: "#tree",
     id: "emf-tree",
-    source: [{ ...toTreeNode(root), lazy: false, expanded: true, children: rootChildren }],
+    source,
     rowHeightPx: 26,
     selectMode: "multi",
     checkbox: false,
@@ -38,11 +41,12 @@ export function createTree(): void {
     lazyLoad: (e) => {
       const kids = api.children(e.node.key);
       detach(kids.map((k) => k.key));
-      return kids.map(toTreeNode);
+      return kids.map((n) => toTreeNode(n));
     },
     activate: (e) => {
       const ev = e.event as MouseEvent | KeyboardEvent | undefined;
       if (!ev || !(ev.ctrlKey || ev.metaKey || ev.shiftKey)) selectOnly(e.node);
+      deactivateMetamodelNode();
       showProperties(e.node.key);
       updateElementParam(e.node.key);
     },
@@ -83,11 +87,11 @@ function selectOnly(node: WunderbaumNode): void {
 async function revealInitialElement(): Promise<void> {
   const fragment = editor.pendingElement;
   editor.pendingElement = null;
+  // Open each resource's first object, as EMF's editor does
+  const resources = editor.tree?.root.children ?? [];
+  for (const resource of resources) resource.children?.[0]?.setExpanded(true).catch(() => {});
   if (fragment && await revealElement(fragment)) return;
-  const top = editor.tree?.root.children?.[0];
+  const top = resources[0];
   const first = top?.children?.[0] ?? top;
-  if (first) {
-    first.setExpanded(true).catch(() => {});
-    first.setActive(true);
-  }
+  if (first) first.setActive(true);
 }

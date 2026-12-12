@@ -3,10 +3,12 @@ package emfeditor.core;
 import java.util.List;
 import java.util.MissingResourceException;
 
+import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EClass;
 import org.eclipse.emf.ecore.EStructuralFeature;
 import org.eclipse.emf.ecore.EcorePackage;
 import org.eclipse.emf.ecore.provider.EcoreEditPlugin;
+import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.edit.provider.ComposedImage;
 import org.eclipse.emf.edit.provider.ReflectiveItemProvider;
 
@@ -16,6 +18,16 @@ final class Labels {
     private static final ReflectiveItemProvider FORMATTER = new ReflectiveItemProvider(null);
 
     private Labels() {
+    }
+
+    /** A resource's name: the last segment of its URI, e.g. library.xmi, or the whole URI if it has no path. */
+    static String resourceName(Resource resource) {
+        URI uri = resource.getURI();
+        if (uri == null) {
+            return "";
+        }
+        String last = uri.lastSegment();
+        return last == null || last.isEmpty() ? uri.toString() : URI.decode(last);
     }
 
     /** The type's name as EMF's reflective editor shows it, e.g. "Element", "EClass", "EData Type". */

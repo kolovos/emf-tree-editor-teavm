@@ -1,19 +1,32 @@
 /*
- * The welcome page, also used to open other files: a metamodel and optionally a model, chosen or dropped, or a new
- * metamodel or model. The document being edited stays open behind it until other files are opened, so Cancel can
- * return to it.
+ * The welcome page, also used to open other files: metamodels and optionally models, chosen, dropped or given by
+ * URL, or a new metamodel or model. Each file is listed with the URI its resource will get, which can be changed before opening.
+ * The documents being edited stay open behind the page until other files are opened, so Cancel can return to them.
  */
-import type { SlButton, SlDialog } from "@shoelace-style/shoelace";
+import type { SlButton, SlDialog, SlInput } from "@shoelace-style/shoelace";
 import { api } from "../api/java";
 import { updateState } from "../commands";
 import { editor } from "../state";
-import { $ } from "../util/dom";
+import { $, escapeHtml } from "../util/dom";
 import { showEditorView, showWelcome, TITLE } from "../views";
-import { openFiles, openNew } from "./loader";
+import type { SourceFile } from "../api/types";
+import { showProblems } from "../util/notify";
+import { isMetamodelFile, uploadUri } from "./files";
+import { fetchFile, openFiles, openNew } from "./loader";
+import { askForUrls } from "./url-dialog";
 
 type Which = "metamodel" | "model";
 
-const chosen: Record<Which, File | null> = { metamodel: null, model: null };
+/** A file chosen from disk or fetched from a URL, with the URI for its resource. */
+interface Chosen {
+  name: string;
+  text: () => Promise<string>;
+  uri: string;
+  /** The URL it was fetched from, as entered. */
+  url?: string;
+}
+
+const chosen: Record<Which, Chosen[]> = { metamodel: [], model: [] };
 
 /** The editor's URL and title while the open page is shown, to restore on Cancel. */
 let editingView: { search: string; title: string } | null = null;
@@ -25,10 +38,10 @@ function setSearch(search: string): void {
 
 export function showOpenPage(): void {
   editingView = editor.info ? { search: location.search, title: document.title } : null;
-  chosen.metamodel = chosen.model = null;
-  $("metamodel-file-name").textContent = $("model-file-name").textContent = "No file chosen";
+  chosen.metamodel = [];
+  chosen.model = [];
   $<HTMLInputElement>("metamodel-file").value = $<HTMLInputElement>("model-file").value = "";
-  $<SlButton>("welcome-open").disabled = $<SlButton>("welcome-new-model").disabled = true;
+  renderLists();
   $("document").hidden = true;
   $<SlButton>("save-button").disabled = true;
   $<SlButton>("undo-button").disabled = $<SlButton>("redo-button").disabled = true;
@@ -37,7 +50,7 @@ export function showOpenPage(): void {
   showWelcome();
 }
 
-/** Returns from the open page to the document being edited. */
+/** Returns from the open page to the documents being edited. */
 export function cancelOpen(): void {
   if (!editor.info || !editingView) return;
   setSearch(editingView.search);
@@ -52,31 +65,100 @@ function canCancel(): boolean {
   return !$("welcome").hidden && !!editor.info && !document.querySelector<SlDialog>("sl-dialog[open]");
 }
 
-/** Asks before replacing a document that has unsaved changes. */
+/** Asks before replacing documents that have unsaved changes. */
 function confirmDiscard(): boolean {
   return !editor.info || !editor.dirty || confirm("Discard unsaved changes and open other files?");
 }
 
-function choose(which: Which, file: File): void {
-  chosen[which] = file;
-  $(`${which}-file-name`).textContent = file.name;
-  $<SlButton>("welcome-open").disabled = $<SlButton>("welcome-new-model").disabled = !chosen.metamodel;
+/** Adds files to a list, replacing one with the same URI. */
+function choose(which: Which, files: Chosen[]): void {
+  for (const file of files) {
+    const list = chosen[which].filter((c) => c.uri !== file.uri);
+    list.push(file);
+    chosen[which] = list;
+  }
+  renderLists();
+}
+
+const fromDisk = (file: File): Chosen => ({ name: file.name, text: () => file.text(), uri: uploadUri(file) });
+
+/** Fetches files from URLs and adds them to a list; returns whether all could be fetched. */
+async function chooseUrls(which: Which, urls: string[]): Promise<boolean> {
+  try {
+    const files = await Promise.all(urls.map(fetchFile));
+    choose(which, files.map((f, i) => ({ name: f.name, text: async () => f.text, uri: f.uri, url: urls[i] })));
+    return true;
+  } catch (e) {
+    showProblems("The files could not be loaded.", [e instanceof Error ? e.message : String(e)]);
+    return false;
+  }
+}
+
+const read = (c: Chosen): Promise<SourceFile> => c.text().then((text) => ({ name: c.name, uri: c.uri, text }));
+
+/**
+ * The page's URL parameters that reopen the chosen files: when they all came from URLs and keep their URLs as
+ * URIs. Otherwise none, as files from disk have no URL.
+ */
+function searchFor(metamodels: Chosen[], models: Chosen[]): string {
+  const fromUrls = (list: Chosen[]) => list.every((c) => c.url && new URL(c.url, location.href).href === c.uri);
+  if (!fromUrls(metamodels) || !fromUrls(models)) return "";
+  const params = new URLSearchParams();
+  metamodels.forEach((c) => params.append("metamodel", c.url!));
+  models.forEach((c) => params.append("model", c.url!));
+  return "?" + params.toString().replace(/%2F/g, "/").replace(/%3A/g, ":");
+}
+
+function renderLists(): void {
+  for (const which of ["metamodel", "model"] as Which[]) {
+    const list = $(`${which}-list`);
+    list.innerHTML = chosen[which].length ? "" : `<li class="file-list-empty">No file chosen</li>`;
+    chosen[which].forEach((c, i) => list.append(fileRow(which, c, i)));
+  }
+  $<SlButton>("welcome-open").disabled = $<SlButton>("welcome-new-model").disabled = !chosen.metamodel.length;
+}
+
+/** A chosen file: its name, its URI (editable) and a button to remove it. */
+function fileRow(which: Which, c: Chosen, index: number): HTMLLIElement {
+  const li = document.createElement("li");
+  li.className = "file-row";
+  li.innerHTML = `<div class="file-row-head">
+      <span class="file-row-name" title="${escapeHtml(c.url ?? c.name)}">${escapeHtml(c.name)}</span>
+      <sl-icon-button name="x" label="Remove ${escapeHtml(c.name)}"></sl-icon-button>
+    </div>
+    <sl-input size="small" class="file-row-uri" spellcheck="false" autocomplete="off"></sl-input>`;
+  const input = li.querySelector<SlInput>("sl-input")!;
+  input.value = c.uri;
+  input.title = "The URI of " + c.name;
+  input.addEventListener("sl-input", () => { c.uri = input.value.trim(); });
+  li.querySelector("sl-icon-button")!.addEventListener("click", () => {
+    chosen[which].splice(index, 1);
+    renderLists();
+  });
+  return li;
 }
 
 async function openChosen(): Promise<void> {
-  const { metamodel, model } = chosen;
-  if (!metamodel || !confirmDiscard()) return;
-  const [mmText, modelText] = await Promise.all([metamodel.text(), model ? model.text() : null]);
-  if (openFiles(metamodel.name, mmText, model ? model.name : null, modelText)) setSearch("");
+  if (!chosen.metamodel.length || !confirmDiscard()) return;
+  const search = searchFor(chosen.metamodel, chosen.model);
+  const [metamodels, models] = await Promise.all([
+    Promise.all(chosen.metamodel.map(read)), Promise.all(chosen.model.map(read)),
+  ]);
+  if (openFiles(metamodels, models)) setSearch(search);
 }
 
 export function setupWelcome(): void {
-  const pick = (which: Which) => (e: Event) => {
-    const file = (e.target as HTMLInputElement).files?.[0];
-    if (file) choose(which, file);
-  };
-  $("metamodel-file").addEventListener("change", pick("metamodel"));
-  $("model-file").addEventListener("change", pick("model"));
+  for (const which of ["metamodel", "model"] as Which[]) {
+    const input = $<HTMLInputElement>(`${which}-file`);
+    input.addEventListener("change", () => {
+      choose(which, [...(input.files ?? [])].map(fromDisk));
+      input.value = "";
+    });
+    $(`${which}-choose`).addEventListener("click", () => input.click());
+    $(`${which}-url`).addEventListener("click", () =>
+      askForUrls(which === "metamodel" ? "URLs of metamodels (.ecore or .emf)" : "URLs of models",
+        (urls) => chooseUrls(which, urls)));
+  }
   $("welcome-open").addEventListener("click", openChosen);
   $("welcome-cancel").addEventListener("click", cancelOpen);
   document.addEventListener("keydown", (e) => {
@@ -84,17 +166,17 @@ export function setupWelcome(): void {
   });
   $("welcome-new-metamodel").addEventListener("click", () => {
     if (!confirmDiscard()) return;
-    if (openNew(null, null)) setSearch("?metamodel=new");
+    if (openNew([])) setSearch("?metamodel=new");
   });
   $("welcome-new-model").addEventListener("click", async () => {
-    const metamodel = chosen.metamodel;
-    if (!metamodel || !confirmDiscard()) return;
-    if (openNew(metamodel.name, await metamodel.text())) setSearch("");
+    if (!chosen.metamodel.length || !confirmDiscard()) return;
+    const metamodels = await Promise.all(chosen.metamodel.map(read));
+    if (openNew(metamodels)) setSearch("");
   });
   setupDropZone();
 }
 
-/** Files can be dropped anywhere on the welcome page: metamodels by extension, the rest as the model. */
+/** Files can be dropped anywhere on the welcome page: metamodels by extension, the rest as models. */
 function setupDropZone(): void {
   const zone = $("drop-zone");
   const welcome = $("welcome");
@@ -111,9 +193,7 @@ function setupDropZone(): void {
     e.preventDefault();
     zone.classList.remove("over");
     const files = [...(e.dataTransfer?.files ?? [])];
-    for (const file of files) {
-      const metamodel = /\.(ecore|emf)$/i.test(file.name);
-      choose(metamodel || (files.length === 1 && !chosen.metamodel) ? "metamodel" : "model", file);
-    }
+    choose("metamodel", files.filter((f) => isMetamodelFile(f.name)).map(fromDisk));
+    choose("model", files.filter((f) => !isMetamodelFile(f.name)).map(fromDisk));
   });
 }

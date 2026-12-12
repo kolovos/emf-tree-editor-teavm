@@ -12,6 +12,7 @@ import org.eclipse.emf.ecore.EAnnotation;
 import org.eclipse.emf.ecore.EClass;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EcorePackage;
+import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.util.EcoreUtil;
 import org.eclipse.emf.edit.command.AddCommand;
 import org.eclipse.emf.edit.command.CommandActionDelegate;
@@ -43,11 +44,11 @@ final class Menus {
 
     /**
      * What can be done with the selected objects: {newChild: [action], newSibling: [action],
-     * canCut, canCopy, canPaste, pasteFeatures, canDelete, state}, where an action is {index, label, icon, group}.
+     * canCut, canCopy, canPaste, pasteFeatures, canDelete, resources, canGoToType, canViewXmi, state}, where an action is {index, label, icon,
+     * group}, and resources says whether the selection is resources, which Delete removes from the session.
      */
     String menu(List<String> keys) {
         AdapterFactoryEditingDomain domain = session.domain;
-        Object resource = session.resource;
         List<Object> selection = session.objects(keys);
         childDescriptors.clear();
         siblingDescriptors.clear();
@@ -56,9 +57,9 @@ final class Menus {
 
         Json json = new Json().beginObject();
         json.key("newChild").beginArray();
-        if (selection.size() == 1) {
+        if (selection.size() == 1 && !(selection.get(0) instanceof InheritedFeature)) {
             childOwner = selection.get(0);
-            if (childOwner == resource) {
+            if (childOwner instanceof Resource) {
                 addRootActions(json, childDescriptors);
             } else {
                 addChildActions(json, childOwner, domain.getNewChildDescriptors(childOwner, null), selection,
@@ -67,34 +68,51 @@ final class Menus {
         }
         json.endArray();
         json.key("newSibling").beginArray();
-        if (selection.size() == 1 && selection.get(0) != resource) {
+        if (selection.size() == 1 && !(selection.get(0) instanceof Resource)
+                && !(selection.get(0) instanceof InheritedFeature)) {
             siblingOf = selection.get(0);
             Object parent = domain.getParent(siblingOf);
-            if (parent != null && parent != resource) {
+            if (parent instanceof Resource) {
+                addRootActions(json, siblingDescriptors);
+            } else if (parent != null) {
                 addChildActions(json, parent, domain.getNewChildDescriptors(null, siblingOf), selection,
                         siblingDescriptors);
-            } else if (parent == resource) {
-                addRootActions(json, siblingDescriptors);
             }
         }
         json.endArray();
-        boolean editable = !selection.isEmpty() && !selection.contains(resource);
+        boolean resources = !selection.isEmpty();
+        for (Object o : selection) {
+            resources &= o instanceof Resource;
+        }
+        boolean editable = !selection.isEmpty() && !resources;
+        for (Object o : selection) {
+            editable &= !(o instanceof Resource) && !(o instanceof InheritedFeature);
+        }
         json.prop("canCut", editable && CutToClipboardCommand.create(domain, selection).canExecute());
         json.prop("canCopy", editable && CopyToClipboardCommand.create(domain, selection).canExecute());
-        boolean canPaste = selection.size() == 1 && domain.getClipboard() != null
+        boolean canPaste = selection.size() == 1 && !(selection.get(0) instanceof InheritedFeature)
+                && domain.getClipboard() != null
                 && !domain.getClipboard().isEmpty()
                 && PasteFromClipboardCommand.create(domain, selection.get(0), null).canExecute();
         json.prop("canPaste", canPaste);
         // Where the clipboard's objects can go, when there is a choice
         Containment.write(json, "pasteFeatures", canPaste
                 ? Containment.features(domain, selection.get(0), domain.getClipboard()) : new ArrayList<>());
-        json.prop("canDelete", editable && DeleteCommand.create(domain, selection).canExecute());
+        json.prop("canDelete", resources ? session.canRemove(selection)
+                : editable && DeleteCommand.create(domain, selection).canExecute());
+        json.prop("resources", resources);
+        json.prop("canGoToType", selection.size() == 1 && session.getMode() == EditorSession.Mode.MODEL
+                && selection.get(0) instanceof EObject
+                && session.metamodelResources().contains(((EObject) selection.get(0)).eClass().eResource()));
+        json.prop("canViewXmi", selection.size() == 1
+                && (selection.get(0) instanceof Resource || selection.get(0) instanceof EObject
+                    || selection.get(0) instanceof InheritedFeature));
         json.key("state");
         session.state(json);
         return json.endObject().toString();
     }
 
-    /** Actions for creating objects at the top level of the resource, one per class. */
+    /** Actions for creating objects at the top level of a resource, one per class. */
     private void addRootActions(Json json, List<Object> store) {
         for (EClass eClass : rootClasses()) {
             store.add(eClass);
@@ -165,13 +183,15 @@ final class Menus {
             result.add(EcorePackage.Literals.EPACKAGE);
             return result;
         }
-        for (Iterator<EObject> i = session.metamodel.getAllContents(); i.hasNext(); ) {
-            EObject o = i.next();
-            if (o instanceof EClass) {
-                EClass eClass = (EClass) o;
-                if (!eClass.isAbstract() && !eClass.isInterface()
-                        && !"java.util.Map$Entry".equals(eClass.getInstanceClassName())) {
-                    result.add(eClass);
+        for (Resource metamodel : session.metamodelResources()) {
+            for (Iterator<EObject> i = metamodel.getAllContents(); i.hasNext(); ) {
+                EObject o = i.next();
+                if (o instanceof EClass) {
+                    EClass eClass = (EClass) o;
+                    if (!eClass.isAbstract() && !eClass.isInterface()
+                            && !"java.util.Map$Entry".equals(eClass.getInstanceClassName())) {
+                        result.add(eClass);
+                    }
                 }
             }
         }
@@ -190,7 +210,11 @@ final class Menus {
         Command command;
         if (descriptor instanceof EClass) {
             EObject root = EcoreUtil.create((EClass) descriptor);
-            EList<EObject> contents = session.resource.getContents();
+            Resource resource = anchor instanceof Resource ? (Resource) anchor : ((EObject) anchor).eResource();
+            if (resource == null) {
+                return EditorSession.error("That action is no longer available.");
+            }
+            EList<EObject> contents = resource.getContents();
             int position = sibling ? contents.indexOf(anchor) + 1 : contents.size();
             command = new AddCommand(domain, contents, Collections.singleton(root), position);
         } else if (sibling) {
